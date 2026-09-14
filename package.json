@@ -1,0 +1,15 @@
+{
+  "name": "easyinput-clipboard",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "description": "A macOS clipboard slot controller for EasyInput hardware.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build:native": "./scripts/build-native-helper.sh",
+    "build:clipboard-app": "./scripts/build-clipboard-app.sh",
+    "test": "node --test"
+  }
+}

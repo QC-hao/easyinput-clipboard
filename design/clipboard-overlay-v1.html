@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EasyInput 剪贴板悬浮窗 · V1</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --font-system: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+      --text-primary: rgba(255, 255, 255, 0.92);
+      --text-secondary: rgba(255, 255, 255, 0.58);
+      --text-tertiary: rgba(255, 255, 255, 0.36);
+      --surface-window: rgba(30, 30, 32, 0.84);
+      --surface-row: rgba(255, 255, 255, 0.055);
+      --surface-row-filled: rgba(255, 255, 255, 0.085);
+      --surface-key: rgba(255, 255, 255, 0.105);
+      --separator: rgba(255, 255, 255, 0.075);
+      --edge: rgba(255, 255, 255, 0.18);
+      --accent: #77a8ff;
+      --accent-soft: rgba(119, 168, 255, 0.18);
+      --success: #70d39d;
+      --radius-window: 14px;
+      --radius-row: 9px;
+      --radius-small: 6px;
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+    }
+
+    * {
+      box-sizing: border-box;
+      cursor: default;
+    }
+
+    html,
+    body {
+      min-height: 100%;
+      margin: 0;
+    }
+
+    body {
+      display: grid;
+      place-items: center;
+      padding: 28px;
+      overflow: hidden;
+      color: var(--text-primary);
+      background:
+        radial-gradient(circle at 18% 18%, rgba(75, 103, 146, 0.34), transparent 34%),
+        radial-gradient(circle at 78% 76%, rgba(87, 64, 117, 0.28), transparent 37%),
+        linear-gradient(145deg, #1d2127, #101114 68%);
+      font: 400 13px/1.35 var(--font-system);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    .overlay-window {
+      width: min(388px, calc(100vw - 32px));
+      padding: 12px;
+      overflow: hidden;
+      background: var(--surface-window);
+      border: 0.5px solid var(--edge);
+      border-radius: var(--radius-window);
+      box-shadow:
+        0 18px 44px rgba(0, 0, 0, 0.42),
+        0 3px 10px rgba(0, 0, 0, 0.3),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(28px) saturate(145%);
+      -webkit-backdrop-filter: blur(28px) saturate(145%);
+      pointer-events: none;
+    }
+
+    .window-header {
+      display: flex;
+      align-items: center;
+      min-height: 28px;
+      padding: 0 3px 10px;
+      -webkit-app-region: drag;
+    }
+
+    .mode-mark {
+      width: 7px;
+      height: 7px;
+      margin-right: 8px;
+      border-radius: 50%;
+      background: var(--success);
+      box-shadow: 0 0 0 3px rgba(112, 211, 157, 0.11);
+    }
+
+    .window-title {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+
+    .mode-note {
+      margin-left: auto;
+      color: var(--text-tertiary);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .slots {
+      display: grid;
+      gap: 6px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .slot {
+      display: grid;
+      grid-template-columns: 34px minmax(0, 1fr) auto;
+      align-items: center;
+      min-height: 47px;
+      padding: 6px 8px;
+      background: var(--surface-row);
+      border: 0.5px solid rgba(255, 255, 255, 0.055);
+      border-radius: var(--radius-row);
+    }
+
+    .slot[data-state="filled"] {
+      background: var(--surface-row-filled);
+      border-color: rgba(255, 255, 255, 0.09);
+    }
+
+    .keycap {
+      display: grid;
+      place-items: center;
+      width: 26px;
+      height: 26px;
+      color: var(--text-primary);
+      background: var(--surface-key);
+      border: 0.5px solid rgba(255, 255, 255, 0.14);
+      border-radius: var(--radius-small);
+      box-shadow:
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.1),
+        0 1px 2px rgba(0, 0, 0, 0.18);
+      font-size: 11px;
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .content {
+      min-width: 0;
+      padding: 0 8px;
+    }
+
+    .content-title,
+    .content-detail {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .content-title {
+      color: var(--text-primary);
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .content-detail {
+      margin-top: 2px;
+      color: var(--text-secondary);
+      font-size: 11px;
+    }
+
+    .slot[data-state="empty"] .content-title {
+      color: var(--text-secondary);
+      font-weight: 400;
+    }
+
+    .kind {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      min-width: 44px;
+      color: var(--text-tertiary);
+      font-size: 11px;
+    }
+
+    .ready {
+      padding: 3px 6px;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 550;
+    }
+
+    .thumbnail {
+      position: relative;
+      width: 44px;
+      height: 32px;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 72% 30%, #e6c586 0 8%, transparent 9%),
+        linear-gradient(146deg, transparent 50%, rgba(18, 40, 58, 0.82) 51%),
+        linear-gradient(30deg, #586e7e, #b98b74 58%, #4f6a78);
+      border: 0.5px solid rgba(255, 255, 255, 0.18);
+      border-radius: 5px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+    }
+
+    .thumbnail::after {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(to bottom, rgba(255, 255, 255, 0.08), transparent 40%);
+      content: "";
+    }
+
+    .file-kind {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .file-icon {
+      width: 19px;
+      height: 23px;
+      filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.25));
+    }
+
+    .window-footer {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-height: 26px;
+      padding: 9px 3px 0;
+      color: var(--text-tertiary);
+      font-size: 11px;
+    }
+
+    .cycle-symbol {
+      color: var(--accent);
+      font-size: 13px;
+      line-height: 1;
+    }
+
+    .exit-hint {
+      margin-left: auto;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    @media (max-width: 430px) {
+      body {
+        padding: 16px;
+      }
+
+      .overlay-window {
+        width: 100%;
+      }
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+      .overlay-window {
+        background: #242426;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!--
+    状态约定：进入剪贴板模式时显示此窗口，退出时隐藏。
+    原生实现应使用不激活应用的置顶面板，避免抢焦点或破坏当前选区。
+  -->
+  <aside class="overlay-window" role="status" aria-label="EasyInput 剪贴板槽位状态">
+    <header class="window-header">
+      <span class="mode-mark" aria-hidden="true"></span>
+      <h1 class="window-title">EasyInput 剪贴板</h1>
+      <span class="mode-note">模式已开启</span>
+    </header>
+
+    <ol class="slots">
+      <li class="slot" data-state="filled">
+        <span class="keycap">S1</span>
+        <div class="content">
+          <div class="content-title">每次复制粘贴只能对一处内容，我希望可以…</div>
+          <div class="content-detail">文字 · 31 字</div>
+        </div>
+        <span class="ready">再按粘贴</span>
+      </li>
+
+      <li class="slot" data-state="filled">
+        <span class="keycap">S2</span>
+        <div class="content">
+          <div class="content-title">产品参考图.png</div>
+          <div class="content-detail">图片 · 1440 × 900</div>
+        </div>
+        <span class="thumbnail" role="img" aria-label="图片缩略图占位"></span>
+      </li>
+
+      <li class="slot" data-state="filled">
+        <span class="keycap">S3</span>
+        <div class="content">
+          <div class="content-title">剪贴板交互说明.pdf</div>
+          <div class="content-detail">文件 · 2.4 MB</div>
+        </div>
+        <span class="file-kind" aria-label="PDF 文件">
+          <svg class="file-icon" viewBox="0 0 19 23" aria-hidden="true">
+            <path fill="#F06A65" d="M3 0h8l5 5v15.5A2.5 2.5 0 0 1 13.5 23h-11A2.5 2.5 0 0 1 0 20.5v-18A2.5 2.5 0 0 1 2.5 0H3Z"/>
+            <path fill="rgba(255,255,255,.45)" d="M11 0v4a1 1 0 0 0 1 1h4Z"/>
+            <path fill="#fff" d="M3.1 13.2h1.6c1.1 0 1.8.6 1.8 1.6 0 1.1-.7 1.7-1.9 1.7h-.5v1.3h-1v-4.6Zm1 2.5h.4c.7 0 1-.3 1-.9 0-.5-.3-.8-1-.8h-.4v1.7Zm3.1-2.5h1.6c1.5 0 2.4.8 2.4 2.3s-.9 2.3-2.4 2.3H7.2v-4.6Zm1 .8v3h.5c.9 0 1.4-.5 1.4-1.5S9.6 14 8.7 14h-.5Zm3.8-.8h3v.8h-2v1.1h1.8v.8H13v1.9h-1v-4.6Z"/>
+          </svg>
+        </span>
+      </li>
+
+      <li class="slot" data-state="empty">
+        <span class="keycap">S4</span>
+        <div class="content">
+          <div class="content-title">选择内容后按 S4 复制</div>
+        </div>
+        <span class="kind">空</span>
+      </li>
+
+      <li class="slot" data-state="empty">
+        <span class="keycap">S5</span>
+        <div class="content">
+          <div class="content-title">选择内容后按 S5 复制</div>
+        </div>
+        <span class="kind">空</span>
+      </li>
+
+      <li class="slot" data-state="empty">
+        <span class="keycap">S6</span>
+        <div class="content">
+          <div class="content-title">选择内容后按 S6 复制</div>
+        </div>
+        <span class="kind">空</span>
+      </li>
+
+      <li class="slot" data-state="empty">
+        <span class="keycap">S8</span>
+        <div class="content">
+          <div class="content-title">选择内容后按 S8 复制</div>
+        </div>
+        <span class="kind">空</span>
+      </li>
+    </ol>
+
+    <footer class="window-footer">
+      <span class="cycle-symbol" aria-hidden="true">↻</span>
+      <span>再次按同一按键，粘贴后自动清空</span>
+      <span class="exit-hint">长按 S7 3 秒退出</span>
+    </footer>
+  </aside>
+</body>
+</html>

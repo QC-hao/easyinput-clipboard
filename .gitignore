@@ -1,0 +1,7 @@
+.DS_Store
+coverage/
+node_modules/
+native/bin/
+dist/
+*.log
+state.json

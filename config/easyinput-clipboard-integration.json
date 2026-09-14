@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "status": "software-ready-awaiting-device-validation",
+  "input": {
+    "transport": "easyinput-app-command-hid",
+    "usagePage": "0xFF00",
+    "usage": "0x0002",
+    "reportId": "0x11",
+    "commandKind": "0x06",
+    "allowGlobalKeyboardEventFallback": false,
+    "modeToggle": {
+      "key": "S7",
+      "holdMilliseconds": 3000
+    },
+    "slots": ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"],
+    "preserveOriginalActionsOutsideMode": true
+  },
+  "host": {
+    "owner": "EasyInput Clipboard.app",
+    "nativeHidListener": true,
+    "reuseExistingOverlay": false,
+    "overlay": {
+      "floating": true,
+      "nonactivating": true,
+      "draggable": true,
+      "persistsPosition": true,
+      "resizable": true,
+      "persistsSize": true,
+      "minimumSize": {
+        "width": 640,
+        "height": 300
+      },
+      "ignoresMouse": false,
+      "allSpaces": true,
+      "hideAndClearOnModeExit": true,
+      "exitReminder": {
+        "durationMilliseconds": 1200,
+        "clearsSlotsBeforeDisplay": true
+      },
+      "hardwareLayout": [
+        ["dial", "S8", "S7", "S6", "S5"],
+        ["dial", "S4", "S3", "S2", "S1"]
+      ]
+    },
+    "clipboard": {
+      "storeAllPasteboardRepresentations": true,
+      "restoreGeneralPasteboardAfterOperation": true,
+      "clearSlotAfterPaste": true,
+      "persistContentsToDisk": false
+    },
+    "suspendDuringFirmwareMaintenance": true
+  },
+  "firmwareUpdate": {
+    "owner": "EasyInput.app",
+    "useEmbeddedFlasher": true,
+    "allowIndependentEspIdfSetup": false,
+    "allowDirectProductionFlash": false,
+    "prewriteGates": [
+      "official-manifest-signature",
+      "expected-version-release-sequence-and-image-sha256",
+      "boot-device-inspection",
+      "device-mac-confirmation",
+      "stable-power-confirmation"
+    ],
+    "phases": [
+      "idle",
+      "downloading",
+      "verifying",
+      "waiting_for_boot",
+      "inspecting",
+      "awaiting_confirmation",
+      "revalidating",
+      "writing",
+      "verifying_preserved_data",
+      "succeeded",
+      "reboot_confirmed",
+      "failed",
+      "blocked"
+    ],
+    "preservePersonalSettings": true,
+    "requirePowerCycleAfterSuccess": true,
+    "retainSafeCheckpointOnCancel": true
+  },
+  "report": {
+    "requiredFields": [
+      "operationId",
+      "phase",
+      "targetVersion",
+      "releaseSequence",
+      "imageSha256",
+      "deviceMac",
+      "progress",
+      "resultCode"
+    ],
+    "includeClipboardContents": false,
+    "retryPolicy": "one-idempotent-frame-only",
+    "noRepeatedFullDeviceScan": true
+  }
+}
