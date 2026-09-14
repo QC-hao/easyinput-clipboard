@@ -747,6 +747,288 @@ private final class ModeDialView: NSView {
     }
 }
 
+private final class KnobBackdropView: NSView {
+    private let image: NSImage?
+
+    init(image: NSImage?) {
+        self.image = image
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        NSColor(calibratedWhite: 0.025, alpha: 0.98).setFill()
+        bounds.fill()
+
+        if let image {
+            let source = NSRect(
+                x: image.size.width * 0.40,
+                y: image.size.height * 0.26,
+                width: image.size.width * 0.53,
+                height: image.size.height * 0.58
+            )
+            let targetWidth = max(bounds.width * 0.54, 330)
+            let target = NSRect(x: -26, y: -12, width: targetWidth, height: bounds.height + 24)
+            image.draw(
+                in: target,
+                from: source,
+                operation: .sourceOver,
+                fraction: 0.36,
+                respectFlipped: true,
+                hints: [.interpolation: NSImageInterpolation.high]
+            )
+        }
+
+        let shade = NSGradient(colorsAndLocations:
+            (NSColor(calibratedWhite: 0.02, alpha: 0.18), 0.0),
+            (NSColor(calibratedWhite: 0.02, alpha: 0.62), 0.42),
+            (NSColor(calibratedWhite: 0.02, alpha: 0.94), 1.0)
+        )
+        shade?.draw(in: bounds, angle: 0)
+    }
+}
+
+private final class SceneCarouselCardView: NSView {
+    private let iconView = NSImageView()
+    private let nameLabel = NSTextField(labelWithString: "")
+    private let positionLabel = NSTextField(labelWithString: "")
+    private var emphasized = false
+
+    init(width: CGFloat, height: CGFloat) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+
+        nameLabel.alignment = .center
+        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.maximumNumberOfLines = 1
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        positionLabel.alignment = .center
+        positionLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let labels = NSStackView(views: [iconView, nameLabel, positionLabel])
+        labels.orientation = .vertical
+        labels.alignment = .centerX
+        labels.spacing = 7
+        labels.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(labels)
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: width),
+            heightAnchor.constraint(equalToConstant: height),
+            labels.centerXAnchor.constraint(equalTo: centerXAnchor),
+            labels.centerYAnchor.constraint(equalTo: centerYAnchor),
+            labels.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
+            labels.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+            iconView.widthAnchor.constraint(equalToConstant: height > 120 ? 38 : 28),
+            iconView.heightAnchor.constraint(equalTo: iconView.widthAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func render(name: String?, position: String? = nil, emphasized: Bool) {
+        self.emphasized = emphasized
+        nameLabel.stringValue = name ?? ""
+        positionLabel.stringValue = position ?? ""
+        isHidden = name == nil
+        alphaValue = emphasized ? 1 : 0.54
+        iconView.image = NSImage(
+            systemSymbolName: emphasized ? "doc.on.clipboard.fill" : "doc.text",
+            accessibilityDescription: nil
+        )
+        iconView.contentTintColor = emphasized ? .white : .secondaryLabelColor
+        nameLabel.font = .systemFont(ofSize: emphasized ? 18 : 14, weight: emphasized ? .bold : .semibold)
+        nameLabel.textColor = emphasized ? .white : .secondaryLabelColor
+        positionLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        positionLabel.textColor = .secondaryLabelColor
+        setAccessibilityLabel(name ?? "")
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let rect = bounds.insetBy(dx: 1.5, dy: 1.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 25, yRadius: 25)
+        let fill = emphasized
+            ? NSColor.systemOrange.withAlphaComponent(0.22)
+            : NSColor(calibratedWhite: 0.16, alpha: 0.68)
+        let border = emphasized
+            ? NSColor.systemOrange.withAlphaComponent(0.94)
+            : NSColor.white.withAlphaComponent(0.13)
+
+        if emphasized {
+            let glow = NSShadow()
+            glow.shadowColor = NSColor.systemOrange.withAlphaComponent(0.42)
+            glow.shadowBlurRadius = 16
+            glow.shadowOffset = .zero
+            NSGraphicsContext.saveGraphicsState()
+            glow.set()
+            fill.setFill()
+            path.fill()
+            NSGraphicsContext.restoreGraphicsState()
+        } else {
+            fill.setFill()
+            path.fill()
+        }
+
+        border.setStroke()
+        path.lineWidth = emphasized ? 1.6 : 1
+        path.stroke()
+    }
+}
+
+private final class ScenePageIndicatorView: NSView {
+    private var activeIndex = 0
+    private var availableCount = 1
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func render(activeIndex: Int, availableCount: Int) {
+        self.activeIndex = max(0, min(activeIndex, maximumDirectSceneCount - 1))
+        self.availableCount = max(1, min(availableCount, maximumDirectSceneCount))
+        setAccessibilityLabel("场景 \(self.activeIndex + 1)，共 \(maximumDirectSceneCount) 个位置")
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let dot: CGFloat = 7
+        let gap: CGFloat = 8
+        let totalWidth = CGFloat(maximumDirectSceneCount) * dot + CGFloat(maximumDirectSceneCount - 1) * gap
+        let startX = bounds.midX - totalWidth / 2
+        for index in 0..<maximumDirectSceneCount {
+            let rect = NSRect(
+                x: startX + CGFloat(index) * (dot + gap),
+                y: bounds.midY - dot / 2,
+                width: dot,
+                height: dot
+            )
+            let color: NSColor
+            if index == activeIndex {
+                color = .systemOrange
+            } else if index < availableCount {
+                color = NSColor.white.withAlphaComponent(0.46)
+            } else {
+                color = NSColor.white.withAlphaComponent(0.14)
+            }
+            color.setFill()
+            NSBezierPath(ovalIn: rect).fill()
+        }
+    }
+}
+
+private final class SceneSelectionView: NSView {
+    let closeButton = NSButton()
+    private let leftCard = SceneCarouselCardView(width: 138, height: 108)
+    private let selectedCard = SceneCarouselCardView(width: 204, height: 138)
+    private let rightCard = SceneCarouselCardView(width: 138, height: 108)
+    private let pageIndicator = ScenePageIndicatorView()
+
+    init(knobImage: NSImage?) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+
+        let backdrop = KnobBackdropView(image: knobImage)
+        addSubview(backdrop)
+
+        let title = NSTextField(labelWithString: "选择剪贴板场景")
+        title.font = .systemFont(ofSize: 22, weight: .semibold)
+        title.textColor = .white
+        title.alignment = .center
+        title.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(title)
+
+        closeButton.isBordered = false
+        closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "关闭剪贴板窗口")
+        closeButton.contentTintColor = NSColor.white.withAlphaComponent(0.72)
+        closeButton.toolTip = "隐藏窗口；可从菜单栏重新打开"
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(closeButton)
+
+        let carousel = NSStackView(views: [leftCard, selectedCard, rightCard])
+        carousel.orientation = .horizontal
+        carousel.alignment = .centerY
+        carousel.spacing = 12
+        carousel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(carousel)
+
+        pageIndicator.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(pageIndicator)
+
+        let primaryHint = NSTextField(labelWithString: "转动旋钮切换 · 按下确认")
+        primaryHint.font = .systemFont(ofSize: 14, weight: .semibold)
+        primaryHint.textColor = NSColor.white.withAlphaComponent(0.90)
+        primaryHint.alignment = .center
+
+        let secondaryHint = NSTextField(labelWithString: "停转 1.2 秒后自动选择")
+        secondaryHint.font = .systemFont(ofSize: 11, weight: .regular)
+        secondaryHint.textColor = NSColor.white.withAlphaComponent(0.52)
+        secondaryHint.alignment = .center
+
+        let hints = NSStackView(views: [primaryHint, secondaryHint])
+        hints.orientation = .vertical
+        hints.alignment = .centerX
+        hints.spacing = 3
+        hints.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(hints)
+
+        NSLayoutConstraint.activate([
+            backdrop.leadingAnchor.constraint(equalTo: leadingAnchor),
+            backdrop.trailingAnchor.constraint(equalTo: trailingAnchor),
+            backdrop.topAnchor.constraint(equalTo: topAnchor),
+            backdrop.bottomAnchor.constraint(equalTo: bottomAnchor),
+            title.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            title.centerXAnchor.constraint(equalTo: centerXAnchor, constant: 28),
+            closeButton.topAnchor.constraint(equalTo: topAnchor, constant: 14),
+            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            closeButton.widthAnchor.constraint(equalToConstant: 28),
+            closeButton.heightAnchor.constraint(equalToConstant: 28),
+            carousel.centerXAnchor.constraint(equalTo: centerXAnchor, constant: 28),
+            carousel.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -7),
+            pageIndicator.topAnchor.constraint(equalTo: selectedCard.bottomAnchor, constant: 8),
+            pageIndicator.centerXAnchor.constraint(equalTo: selectedCard.centerXAnchor),
+            pageIndicator.widthAnchor.constraint(equalToConstant: 120),
+            pageIndicator.heightAnchor.constraint(equalToConstant: 10),
+            hints.topAnchor.constraint(equalTo: pageIndicator.bottomAnchor, constant: 7),
+            hints.centerXAnchor.constraint(equalTo: selectedCard.centerXAnchor),
+            hints.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -12),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func render(names: [String], selectedIndex: Int) {
+        guard !names.isEmpty else { return }
+        let index = max(0, min(selectedIndex, names.count - 1))
+        let previousIndex = (index - 1 + names.count) % names.count
+        let nextIndex = (index + 1) % names.count
+        let adjacentName: (Int) -> String? = { candidate in
+            names.count > 1 ? names[candidate] : nil
+        }
+
+        leftCard.render(name: adjacentName(previousIndex), emphasized: false)
+        selectedCard.render(
+            name: names[index],
+            position: "\(index + 1) / \(maximumDirectSceneCount)",
+            emphasized: true
+        )
+        rightCard.render(name: adjacentName(nextIndex), emphasized: false)
+        pageIndicator.render(activeIndex: index, availableCount: names.count)
+    }
+}
+
 private final class PassivePanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -757,6 +1039,8 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
     private let statusItem: NSStatusItem
     private let exitNotice = NSVisualEffectView()
     private let dial = ModeDialView()
+    private let mainStack = NSStackView()
+    private let sceneSelectionView = SceneSelectionView(knobImage: ClipboardOverlayController.loadKnobImage())
     private let frameAutosaveName = "EasyInputClipboardOverlay"
     private var rows: [String: SlotRowView] = [:]
     private var exitHideWorkItem: DispatchWorkItem?
@@ -773,6 +1057,7 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         super.init()
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.hasShadow = true
         panel.level = .floating
         panel.hidesOnDeactivate = false
@@ -807,6 +1092,8 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         effect.wantsLayer = true
         effect.layer?.cornerRadius = 12
         effect.layer?.masksToBounds = true
+        effect.layer?.borderWidth = 1
+        effect.layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
         panel.contentView = effect
 
         let title = NSTextField(labelWithString: "剪贴板模式")
@@ -841,13 +1128,12 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         header.spacing = 8
         header.translatesAutoresizingMaskIntoConstraints = false
 
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.spacing = 14
-        stack.alignment = .leading
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.addArrangedSubview(header)
-        header.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        mainStack.orientation = .vertical
+        mainStack.spacing = 14
+        mainStack.alignment = .leading
+        mainStack.translatesAutoresizingMaskIntoConstraints = false
+        mainStack.addArrangedSubview(header)
+        header.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
 
         let keyGrid = NSStackView()
         keyGrid.orientation = .vertical
@@ -878,8 +1164,8 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         board.spacing = 16
         board.alignment = .centerY
         board.translatesAutoresizingMaskIntoConstraints = false
-        stack.addArrangedSubview(board)
-        board.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        mainStack.addArrangedSubview(board)
+        board.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
         keyGrid.setContentHuggingPriority(.defaultLow, for: .horizontal)
         keyGrid.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         keyGrid.setContentHuggingPriority(.defaultLow, for: .vertical)
@@ -888,12 +1174,23 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         dial.heightAnchor.constraint(equalTo: board.heightAnchor).isActive = true
         keyGrid.heightAnchor.constraint(equalTo: board.heightAnchor).isActive = true
 
-        effect.addSubview(stack)
+        effect.addSubview(mainStack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: effect.topAnchor, constant: 16),
-            stack.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -16),
+            mainStack.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 16),
+            mainStack.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -16),
+            mainStack.topAnchor.constraint(equalTo: effect.topAnchor, constant: 16),
+            mainStack.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -16),
+        ])
+
+        sceneSelectionView.isHidden = true
+        sceneSelectionView.closeButton.target = self
+        sceneSelectionView.closeButton.action = #selector(hideFromCloseButton)
+        effect.addSubview(sceneSelectionView)
+        NSLayoutConstraint.activate([
+            sceneSelectionView.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            sceneSelectionView.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            sceneSelectionView.topAnchor.constraint(equalTo: effect.topAnchor),
+            sceneSelectionView.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
         ])
 
         exitNotice.material = .popover
@@ -987,8 +1284,15 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         rows[slot]?.render(.fixed(slot: slot, value: text))
     }
 
-    func renderScene(name: String, isSelecting: Bool) {
+    func renderScene(names: [String], selectedIndex: Int, isSelecting: Bool) {
+        let safeIndex = names.indices.contains(selectedIndex) ? selectedIndex : 0
+        let name = names.indices.contains(safeIndex) ? names[safeIndex] : "默认临时"
         dial.renderScene(name: name, isSelecting: isSelecting)
+        mainStack.isHidden = isSelecting
+        sceneSelectionView.isHidden = !isSelecting
+        if isSelecting {
+            sceneSelectionView.render(names: names, selectedIndex: safeIndex)
+        }
     }
 
     func clear() {
@@ -1020,6 +1324,19 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
             x: visible.maxX - frame.width - 20,
             y: visible.maxY - frame.height - 20
         ))
+    }
+
+    private static func loadKnobImage() -> NSImage? {
+        if let bundled = Bundle.main.url(forResource: "knob-background", withExtension: "png"),
+           let image = NSImage(contentsOf: bundled) {
+            return image
+        }
+        let executable = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
+        let developmentAsset = executable
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("resources/knob-background.png")
+        return NSImage(contentsOf: developmentAsset)
     }
 }
 
@@ -1251,7 +1568,13 @@ private final class ClipboardController {
     }
 
     private func renderSceneChoice(_ choice: SceneChoice, isSelecting: Bool) {
-        overlay.renderScene(name: choice.name, isSelecting: isSelecting)
+        let choices = sceneChoices
+        let selectedIndex = choices.firstIndex(where: { $0.id == choice.id }) ?? 0
+        overlay.renderScene(
+            names: choices.map(\.name),
+            selectedIndex: selectedIndex,
+            isSelecting: isSelecting
+        )
         if let fixedScene = choice.fixedScene {
             for slot in slotNames {
                 overlay.renderFixedScene(slot: slot, text: fixedScene.text(for: slot))
@@ -1767,7 +2090,7 @@ private func runSelfTest() {
     ])
 }
 
-private func runDemo() {
+private func runDemo(selectingScene: Bool = false) {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     let overlay = ClipboardOverlayController()
@@ -1775,6 +2098,13 @@ private func runDemo() {
     overlay.render(slot: "S8", snapshot: text)
     overlay.render(slot: "S7", status: "图片 · 再次按键粘贴")
     overlay.render(slot: "S6", status: "产品需求说明.pdf")
+    if selectingScene {
+        overlay.renderScene(
+            names: ["默认临时", "常用短语", "填写信息", "会议记录"],
+            selectedIndex: 1,
+            isSelecting: true
+        )
+    }
     overlay.show()
     emit(["state": "demo_ready"])
     app.run()
@@ -1789,8 +2119,8 @@ if operation == "--self-test" {
     exit(0)
 }
 
-if operation == "--demo" {
-    runDemo()
+if operation == "--demo" || operation == "--demo-selector" {
+    runDemo(selectingScene: operation == "--demo-selector")
     exit(0)
 }
 

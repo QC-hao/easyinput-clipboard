@@ -69,6 +69,15 @@ test("native source encodes the approved slot cycle and passive overlay", async 
   assert.doesNotMatch(source, /isModeKey: slot == "S7"/u);
   assert.match(source, /chamferedPath/u);
   assert.match(source, /ModeDialView/u);
+  assert.match(source, /SceneSelectionView/u);
+  assert.match(source, /KnobBackdropView/u);
+  assert.match(source, /SceneCarouselCardView/u);
+  assert.match(source, /ScenePageIndicatorView/u);
+  assert.match(source, /转动旋钮切换 · 按下确认/u);
+  assert.match(source, /停转 1\.2 秒后自动选择/u);
+  assert.match(source, /maximumDirectSceneCount/u);
+  assert.match(source, /mainStack\.isHidden = isSelecting/u);
+  assert.match(source, /sceneSelectionView\.isHidden = !isSelecting/u);
   assert.match(source, /hideFromCloseButton/u);
   assert.match(source, /reopenFromStatusItem/u);
   assert.match(source, /showExitReminderThenHide/u);
