@@ -82,6 +82,19 @@ test("native source encodes the approved slot cycle and passive overlay", async 
   assert.match(source, /eventSourceUserData/u);
   assert.match(source, /clipboardOperationInProgress/u);
   assert.match(source, /Set\(keyMap\.allKeyCodes\)\.count/u);
+  assert.match(source, /maximumDirectSceneCount = 8/u);
+  assert.match(source, /maximumFixedSceneCount = maximumDirectSceneCount - 1/u);
+  assert.match(source, /sceneSelectionAutoConfirmMilliseconds = 1_200/u);
+  assert.match(source, /FixedSceneVault/u);
+  assert.match(source, /kSecAttrAccessibleWhenUnlockedThisDeviceOnly/u);
+  assert.match(source, /SceneManagerController/u);
+  assert.match(source, /固定场景最多 7 个/u);
+  assert.match(source, /case 0x03/u);
+  assert.match(source, /case 0x04/u);
+  assert.match(source, /scene_selection_started/u);
+  assert.match(source, /scene_selection_active/u);
+  assert.match(source, /fixed_slot_pasted/u);
+  assert.match(source, /clearsSlotAfterPaste: false/u);
 });
 
 test("native helper consumes the frozen EasyInput Clipboard v1 HID report", async () => {

@@ -18,5 +18,6 @@ xcrun swiftc \
   -framework AppKit \
   -framework ApplicationServices \
   -framework IOKit \
+  -framework Security \
   "$project_dir/native/clipboard-controller.swift" \
   -o "$output_dir/easyinput-clipboard-controller"

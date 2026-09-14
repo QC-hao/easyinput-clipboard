@@ -48,6 +48,32 @@
       "clearSlotAfterPaste": true,
       "persistContentsToDisk": false
     },
+    "sceneSelector": {
+      "directSceneLimit": 8,
+      "fixedSceneLimit": 7,
+      "defaultSceneId": "transient-default",
+      "resetToDefaultOnModeEntry": true,
+      "entry": "dial-press",
+      "rotation": "dial-signed-detent-delta",
+      "autoConfirmMilliseconds": 1200,
+      "pressConfirms": true,
+      "ignoreSlotsWhileSelecting": true,
+      "fixedSceneSlotBehavior": "paste-repeatedly",
+      "fixedContent": {
+        "types": ["text", "url"],
+        "persistence": "macos-keychain"
+      },
+      "firmwareEvents": {
+        "dialPressed": {
+          "eventType": "0x03",
+          "value": "unused"
+        },
+        "dialRotated": {
+          "eventType": "0x04",
+          "value": "signed-int8-detent-delta"
+        }
+      }
+    },
     "suspendDuringFirmwareMaintenance": true
   },
   "firmwareUpdate": {

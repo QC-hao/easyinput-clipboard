@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Foundation
 import IOKit.hid
+import Security
 
 private let slotNames = ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"]
 private let hardwareLayout = [
@@ -9,6 +10,10 @@ private let hardwareLayout = [
     ["S4", "S3", "S2", "S1"],
 ]
 private let syntheticEventTag: Int64 = 0x4549434C
+private let transientSceneID = "transient-default"
+private let maximumDirectSceneCount = 8
+private let maximumFixedSceneCount = maximumDirectSceneCount - 1
+private let sceneSelectionAutoConfirmMilliseconds = 1_200
 
 private struct KeyMap: Codable {
     let S1: Int
@@ -50,6 +55,10 @@ private struct PasteboardSnapshot {
         return PasteboardSnapshot(items: items)
     }
 
+    static func text(_ value: String) -> PasteboardSnapshot {
+        PasteboardSnapshot(items: [[.string: Data(value.utf8)]])
+    }
+
     @discardableResult
     func write(to pasteboard: NSPasteboard = .general) -> Bool {
         pasteboard.clearContents()
@@ -83,6 +92,143 @@ private final class ClipboardSlotStore {
     func clear() { storage.removeAll() }
 }
 
+private struct FixedClipboardScene: Codable, Equatable {
+    let id: String
+    var name: String
+    var slots: [String: String]
+
+    init(id: String = UUID().uuidString, name: String, slots: [String: String] = [:]) {
+        self.id = id
+        self.name = name
+        self.slots = slots
+    }
+
+    func text(for slot: String) -> String? {
+        guard let value = slots[slot], !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return value
+    }
+
+    static func normalizedName(_ raw: String) -> String {
+        let compact = raw.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(compact.prefix(24))
+    }
+
+    static func normalizedContent(_ raw: String) -> String {
+        String(raw.prefix(2_000))
+    }
+}
+
+private struct SystemSceneTemplate {
+    let name: String
+    let slots: [String: String]
+}
+
+private let systemSceneTemplates = [
+    SystemSceneTemplate(
+        name: "常用短语",
+        slots: [
+            "S1": "收到，我马上处理。",
+            "S2": "谢谢！",
+            "S3": "我已阅读，稍后回复你。",
+            "S4": "方便补充更多信息吗？",
+            "S5": "我们可以约个时间继续聊。",
+            "S6": "这个方案我同意。",
+            "S7": "我需要再确认一下。",
+            "S8": "辛苦了！",
+        ]
+    ),
+    SystemSceneTemplate(
+        name: "填写信息",
+        slots: [
+            "S1": "姓名：",
+            "S2": "电话：",
+            "S3": "邮箱：",
+            "S4": "地址：",
+            "S5": "公司：",
+            "S6": "职位：",
+            "S7": "日期：",
+            "S8": "备注：",
+        ]
+    ),
+    SystemSceneTemplate(
+        name: "会议协作",
+        slots: [
+            "S1": "我已记录这个事项。",
+            "S2": "这个问题需要进一步确认。",
+            "S3": "我建议先做一个小范围验证。",
+            "S4": "我会在今天内同步进展。",
+            "S5": "请把相关资料发给我。",
+            "S6": "这个结论我认可。",
+            "S7": "我们先把下一步拆小。",
+            "S8": "会议纪要我来整理。",
+        ]
+    ),
+]
+
+private enum FixedSceneVaultError: LocalizedError {
+    case keychain(OSStatus)
+    case malformedData
+
+    var errorDescription: String? {
+        switch self {
+        case .keychain(let status):
+            return "无法保存固定场景到钥匙串（错误码 \(status)）"
+        case .malformedData:
+            return "固定场景数据无法读取，已保留默认临时剪贴板"
+        }
+    }
+}
+
+private final class FixedSceneVault {
+    private let service = "com.easyinput.clipboard"
+    private let account = "fixed-scenes-v1"
+
+    func load() throws -> [FixedClipboardScene] {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let data = result as? Data else {
+            throw FixedSceneVaultError.keychain(status)
+        }
+        guard let scenes = try? JSONDecoder().decode([FixedClipboardScene].self, from: data) else {
+            throw FixedSceneVaultError.malformedData
+        }
+        return Array(scenes.prefix(maximumFixedSceneCount))
+    }
+
+    func save(_ scenes: [FixedClipboardScene]) throws {
+        let data = try JSONEncoder().encode(scenes)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        let attributes: [String: Any] = [kSecValueData as String: data]
+        let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if updateStatus == errSecSuccess { return }
+        guard updateStatus == errSecItemNotFound else {
+            throw FixedSceneVaultError.keychain(updateStatus)
+        }
+        var create = query
+        create[kSecValueData as String] = data
+        create[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let createStatus = SecItemAdd(create as CFDictionary, nil)
+        guard createStatus == errSecSuccess else {
+            throw FixedSceneVaultError.keychain(createStatus)
+        }
+    }
+}
+
 private enum PreviewKind: String {
     case empty
     case text
@@ -108,6 +254,24 @@ private struct ClipboardPreview {
 
     static func loading(title: String) -> ClipboardPreview {
         ClipboardPreview(kind: .rich, title: title, detail: "请稍候", image: nil)
+    }
+
+    static func fixed(slot: String, value: String?) -> ClipboardPreview {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return ClipboardPreview(
+                kind: .empty,
+                title: "未设置",
+                detail: "在场景管理中编辑 \(slot)",
+                image: NSImage(systemSymbolName: "square.dashed", accessibilityDescription: nil)
+            )
+        }
+        let preview = from(.text(value))
+        return ClipboardPreview(
+            kind: preview.kind,
+            title: preview.title,
+            detail: "固定内容 · 可重复粘贴",
+            image: preview.image
+        )
     }
 
     static func from(_ snapshot: PasteboardSnapshot) -> ClipboardPreview {
@@ -279,26 +443,258 @@ private func chamferedPath(in rect: NSRect, cut: CGFloat) -> NSBezierPath {
     return path
 }
 
+private final class SceneManagerController: NSWindowController {
+    private var scenes: [FixedClipboardScene]
+    private let onSave: ([FixedClipboardScene]) throws -> Void
+    private let scenePicker = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let templatePicker = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let nameField = NSTextField(string: "")
+    private let statusLabel = NSTextField(labelWithString: "")
+    private var slotFields: [String: NSTextField] = [:]
+    private var editingID: String?
+
+    init(
+        scenes: [FixedClipboardScene],
+        onSave: @escaping ([FixedClipboardScene]) throws -> Void
+    ) {
+        self.scenes = scenes
+        self.onSave = onSave
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 560),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "管理固定场景"
+        window.isReleasedWhenClosed = false
+        window.center()
+        super.init(window: window)
+        buildWindow()
+        reloadPicker(selecting: scenes.first?.id)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func buildWindow() {
+        guard let content = window?.contentView else { return }
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(stack)
+
+        let introduction = NSTextField(wrappingLabelWithString: "固定场景最多 7 个。每个槽位保存文本或网址，使用时会反复粘贴；默认临时剪贴板不在这里保存。")
+        introduction.font = .systemFont(ofSize: 12)
+        introduction.textColor = .secondaryLabelColor
+        introduction.maximumNumberOfLines = 2
+        stack.addArrangedSubview(introduction)
+        introduction.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+        scenePicker.target = self
+        scenePicker.action = #selector(selectScene)
+        let newBlank = NSButton(title: "新建空白场景", target: self, action: #selector(addBlankScene))
+        let delete = NSButton(title: "删除当前场景", target: self, action: #selector(deleteScene))
+        let pickerRow = NSStackView(views: [scenePicker, newBlank, delete])
+        pickerRow.orientation = .horizontal
+        pickerRow.spacing = 8
+        pickerRow.alignment = .centerY
+        stack.addArrangedSubview(pickerRow)
+        scenePicker.widthAnchor.constraint(greaterThanOrEqualToConstant: 180).isActive = true
+
+        let nameLabel = NSTextField(labelWithString: "场景名称")
+        nameLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        nameField.placeholderString = "例如：常用回复"
+        let nameRow = NSStackView(views: [nameLabel, nameField])
+        nameRow.orientation = .horizontal
+        nameRow.spacing = 12
+        nameRow.alignment = .centerY
+        stack.addArrangedSubview(nameRow)
+        nameField.widthAnchor.constraint(equalToConstant: 360).isActive = true
+
+        let slotsTitle = NSTextField(labelWithString: "八个固定内容")
+        slotsTitle.font = .systemFont(ofSize: 12, weight: .semibold)
+        stack.addArrangedSubview(slotsTitle)
+        for slot in slotNames {
+            let label = NSTextField(labelWithString: slot)
+            label.font = .monospacedSystemFont(ofSize: 12, weight: .bold)
+            label.alignment = .right
+            let field = NSTextField(string: "")
+            field.placeholderString = "留空则该槽位不设置"
+            slotFields[slot] = field
+            let row = NSStackView(views: [label, field])
+            row.orientation = .horizontal
+            row.spacing = 12
+            row.alignment = .centerY
+            stack.addArrangedSubview(row)
+            label.widthAnchor.constraint(equalToConstant: 28).isActive = true
+            field.widthAnchor.constraint(equalToConstant: 450).isActive = true
+        }
+
+        templatePicker.addItem(withTitle: "导入系统模板…")
+        for template in systemSceneTemplates { templatePicker.addItem(withTitle: template.name) }
+        templatePicker.target = self
+        templatePicker.action = #selector(importTemplate)
+        let save = NSButton(title: "保存固定场景", target: self, action: #selector(saveScenes))
+        save.keyEquivalent = "s"
+        let bottomRow = NSStackView(views: [templatePicker, save])
+        bottomRow.orientation = .horizontal
+        bottomRow.spacing = 12
+        bottomRow.alignment = .centerY
+        stack.addArrangedSubview(bottomRow)
+
+        statusLabel.font = .systemFont(ofSize: 12)
+        statusLabel.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(statusLabel)
+        statusLabel.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -20),
+        ])
+    }
+
+    private func currentIndex() -> Int? {
+        guard let editingID else { return nil }
+        return scenes.firstIndex(where: { $0.id == editingID })
+    }
+
+    private func commitForm() {
+        guard let index = currentIndex() else { return }
+        scenes[index].name = FixedClipboardScene.normalizedName(nameField.stringValue)
+        for slot in slotNames {
+            scenes[index].slots[slot] = FixedClipboardScene.normalizedContent(slotFields[slot]?.stringValue ?? "")
+        }
+    }
+
+    private func loadForm(for id: String?) {
+        editingID = id
+        guard let id, let scene = scenes.first(where: { $0.id == id }) else {
+            nameField.stringValue = ""
+            for slot in slotNames { slotFields[slot]?.stringValue = "" }
+            return
+        }
+        nameField.stringValue = scene.name
+        for slot in slotNames { slotFields[slot]?.stringValue = scene.slots[slot] ?? "" }
+    }
+
+    private func reloadPicker(selecting id: String?) {
+        scenePicker.removeAllItems()
+        for scene in scenes {
+            scenePicker.addItem(withTitle: scene.name.isEmpty ? "未命名场景" : scene.name)
+            scenePicker.lastItem?.representedObject = scene.id
+        }
+        let selectedIndex = scenes.firstIndex(where: { $0.id == id }) ?? (scenes.isEmpty ? nil : 0)
+        if let selectedIndex {
+            scenePicker.selectItem(at: selectedIndex)
+            loadForm(for: scenes[selectedIndex].id)
+        } else {
+            loadForm(for: nil)
+        }
+    }
+
+    private func validate(_ candidates: [FixedClipboardScene]) throws -> [FixedClipboardScene] {
+        guard candidates.count <= maximumFixedSceneCount else {
+            throw NSError(domain: "EasyInputClipboard", code: 31, userInfo: [NSLocalizedDescriptionKey: "固定场景最多只能保存 \(maximumFixedSceneCount) 个"])
+        }
+        var names = Set<String>()
+        return try candidates.map { scene in
+            let name = FixedClipboardScene.normalizedName(scene.name)
+            guard !name.isEmpty else {
+                throw NSError(domain: "EasyInputClipboard", code: 32, userInfo: [NSLocalizedDescriptionKey: "每个固定场景都需要一个名称"])
+            }
+            let nameKey = name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            guard names.insert(nameKey).inserted else {
+                throw NSError(domain: "EasyInputClipboard", code: 33, userInfo: [NSLocalizedDescriptionKey: "固定场景名称不能重复"])
+            }
+            var normalizedSlots: [String: String] = [:]
+            for slot in slotNames {
+                normalizedSlots[slot] = FixedClipboardScene.normalizedContent(scene.slots[slot] ?? "")
+            }
+            return FixedClipboardScene(id: scene.id, name: name, slots: normalizedSlots)
+        }
+    }
+
+    private func showSceneManagerError(_ error: Error) {
+        let alert = NSAlert(error: error)
+        if let window { alert.beginSheetModal(for: window) }
+    }
+
+    @objc private func selectScene() {
+        commitForm()
+        loadForm(for: scenePicker.selectedItem?.representedObject as? String)
+    }
+
+    @objc private func addBlankScene() {
+        commitForm()
+        guard scenes.count < maximumFixedSceneCount else {
+            showSceneManagerError(NSError(domain: "EasyInputClipboard", code: 34, userInfo: [NSLocalizedDescriptionKey: "旋钮最多直接选择 \(maximumFixedSceneCount) 个固定场景"])); return
+        }
+        let scene = FixedClipboardScene(name: "新场景")
+        scenes.append(scene)
+        reloadPicker(selecting: scene.id)
+        statusLabel.stringValue = "已新建场景，填写内容后点击保存。"
+    }
+
+    @objc private func importTemplate() {
+        let index = templatePicker.indexOfSelectedItem
+        defer { templatePicker.selectItem(at: 0) }
+        guard index > 0 else { return }
+        commitForm()
+        guard scenes.count < maximumFixedSceneCount else {
+            showSceneManagerError(NSError(domain: "EasyInputClipboard", code: 35, userInfo: [NSLocalizedDescriptionKey: "请先删除一个固定场景，再导入模板"])); return
+        }
+        let template = systemSceneTemplates[index - 1]
+        let scene = FixedClipboardScene(name: template.name, slots: template.slots)
+        scenes.append(scene)
+        reloadPicker(selecting: scene.id)
+        statusLabel.stringValue = "已导入模板；你可以修改名称和内容后保存。"
+    }
+
+    @objc private func deleteScene() {
+        commitForm()
+        guard let index = currentIndex() else { return }
+        scenes.remove(at: index)
+        reloadPicker(selecting: scenes.indices.contains(index) ? scenes[index].id : scenes.last?.id)
+        statusLabel.stringValue = "当前场景已从编辑列表移除，点击保存后才会写入钥匙串。"
+    }
+
+    @objc private func saveScenes() {
+        commitForm()
+        do {
+            scenes = try validate(scenes)
+            try onSave(scenes)
+            reloadPicker(selecting: editingID)
+            statusLabel.stringValue = "已保存到当前 macOS 用户的钥匙串。"
+        } catch {
+            showSceneManagerError(error)
+        }
+    }
+}
+
 private final class ModeDialView: NSView {
+    private let titleLabel = NSTextField(labelWithString: "剪贴板场景")
+    private let stateLabel = NSTextField(labelWithString: "默认临时")
+    private let hintLabel = NSTextField(labelWithString: "按旋钮切换场景")
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
 
-        let title = NSTextField(labelWithString: "剪贴板模式")
-        title.font = .systemFont(ofSize: 13, weight: .semibold)
-        title.alignment = .center
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.alignment = .center
+        stateLabel.font = .systemFont(ofSize: 18, weight: .bold)
+        stateLabel.textColor = .systemGreen
+        stateLabel.alignment = .center
+        stateLabel.lineBreakMode = .byTruncatingTail
+        hintLabel.font = .systemFont(ofSize: 10)
+        hintLabel.textColor = .secondaryLabelColor
+        hintLabel.alignment = .center
+        hintLabel.lineBreakMode = .byTruncatingTail
 
-        let state = NSTextField(labelWithString: "已开启")
-        state.font = .systemFont(ofSize: 20, weight: .bold)
-        state.textColor = .systemGreen
-        state.alignment = .center
-
-        let hint = NSTextField(labelWithString: "S7 长按 3 秒退出")
-        hint.font = .systemFont(ofSize: 10)
-        hint.textColor = .secondaryLabelColor
-        hint.alignment = .center
-
-        let labels = NSStackView(views: [title, state, hint])
+        let labels = NSStackView(views: [titleLabel, stateLabel, hintLabel])
         labels.orientation = .vertical
         labels.alignment = .centerX
         labels.spacing = 4
@@ -319,6 +715,15 @@ private final class ModeDialView: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func renderScene(name: String, isSelecting: Bool) {
+        titleLabel.stringValue = isSelecting ? "选择剪贴板场景" : "剪贴板场景"
+        stateLabel.stringValue = name
+        stateLabel.textColor = isSelecting ? .systemOrange : .systemGreen
+        hintLabel.stringValue = isSelecting
+            ? "转动旋钮预览 · 再按确认"
+            : "按旋钮切换 · S7 长按退出"
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -351,9 +756,11 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
     private let panel: PassivePanel
     private let statusItem: NSStatusItem
     private let exitNotice = NSVisualEffectView()
+    private let dial = ModeDialView()
     private let frameAutosaveName = "EasyInputClipboardOverlay"
     private var rows: [String: SlotRowView] = [:]
     private var exitHideWorkItem: DispatchWorkItem?
+    var onManageScenes: (() -> Void)?
 
     override init() {
         panel = PassivePanel(
@@ -383,9 +790,15 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
 
         statusItem.isVisible = false
         statusItem.button?.image = NSImage(systemSymbolName: "list.clipboard", accessibilityDescription: "EasyInput 剪贴板")
-        statusItem.button?.toolTip = "显示 EasyInput 剪贴板窗口"
-        statusItem.button?.target = self
-        statusItem.button?.action = #selector(reopenFromStatusItem)
+        statusItem.button?.toolTip = "EasyInput 剪贴板菜单"
+        let statusMenu = NSMenu()
+        let showItem = NSMenuItem(title: "显示剪贴板窗口", action: #selector(reopenFromStatusItem), keyEquivalent: "")
+        showItem.target = self
+        let manageItem = NSMenuItem(title: "管理固定场景…", action: #selector(manageScenesFromStatusItem), keyEquivalent: "")
+        manageItem.target = self
+        statusMenu.addItem(showItem)
+        statusMenu.addItem(manageItem)
+        statusItem.menu = statusMenu
 
         let effect = NSVisualEffectView()
         effect.material = .hudWindow
@@ -460,7 +873,6 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
             keyRow.widthAnchor.constraint(equalTo: keyGrid.widthAnchor).isActive = true
         }
 
-        let dial = ModeDialView()
         let board = NSStackView(views: [dial, keyGrid])
         board.orientation = .horizontal
         board.spacing = 16
@@ -571,6 +983,14 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         rows[slot]?.render(.loading(title: status))
     }
 
+    func renderFixedScene(slot: String, text: String?) {
+        rows[slot]?.render(.fixed(slot: slot, value: text))
+    }
+
+    func renderScene(name: String, isSelecting: Bool) {
+        dial.renderScene(name: name, isSelecting: isSelecting)
+    }
+
     func clear() {
         for slot in slotNames { render(slot: slot, snapshot: nil) }
     }
@@ -586,6 +1006,10 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
     @objc private func reopenFromStatusItem() {
         panel.orderFrontRegardless()
         emit(["state": "overlay_shown", "reason": "status_item"])
+    }
+
+    @objc private func manageScenesFromStatusItem() {
+        onManageScenes?()
     }
 
     private func positionPanel() {
@@ -727,14 +1151,33 @@ private final class EasyInputHIDReceiver {
     }
 }
 
+private struct SceneChoice {
+    let id: String
+    let name: String
+    let fixedScene: FixedClipboardScene?
+
+    static let transientDefault = SceneChoice(
+        id: transientSceneID,
+        name: "默认临时",
+        fixedScene: nil
+    )
+}
+
 private final class ClipboardController {
     private let keyMap: KeyMap
     private let holdMilliseconds: Int
     private let store = ClipboardSlotStore()
     private let overlay = ClipboardOverlayController()
+    private let fixedSceneVault = FixedSceneVault()
     private var eventTap: CFMachPort?
     private var eventTapSource: CFRunLoopSource?
     private var hidReceiver: EasyInputHIDReceiver?
+    private var sceneManager: SceneManagerController?
+    private var fixedScenes: [FixedClipboardScene] = []
+    private var activeSceneID = transientSceneID
+    private var sceneSelectionActive = false
+    private var sceneSelectionIndex = 0
+    private var sceneSelectionWorkItem: DispatchWorkItem?
     private var modeEnabled = false
     private var lastFirmwareSequence: UInt32?
     private var s7IsDown = false
@@ -748,6 +1191,12 @@ private final class ClipboardController {
     init(keyMap: KeyMap, holdMilliseconds: Int) {
         self.keyMap = keyMap
         self.holdMilliseconds = holdMilliseconds
+        do {
+            fixedScenes = try fixedSceneVault.load()
+        } catch {
+            emit(["state": "fixed_scene_load_failed", "message": error.localizedDescription])
+        }
+        overlay.onManageScenes = { [weak self] in self?.openSceneManager() }
     }
 
     func start(discoverOnly: Bool = false) -> Bool {
@@ -789,6 +1238,136 @@ private final class ClipboardController {
         guard receiver.start() else { return false }
         hidReceiver = receiver
         return true
+    }
+
+    private var sceneChoices: [SceneChoice] {
+        [SceneChoice.transientDefault] + fixedScenes.map {
+            SceneChoice(id: $0.id, name: $0.name, fixedScene: $0)
+        }
+    }
+
+    private var activeScene: SceneChoice {
+        sceneChoices.first(where: { $0.id == activeSceneID }) ?? .transientDefault
+    }
+
+    private func renderSceneChoice(_ choice: SceneChoice, isSelecting: Bool) {
+        overlay.renderScene(name: choice.name, isSelecting: isSelecting)
+        if let fixedScene = choice.fixedScene {
+            for slot in slotNames {
+                overlay.renderFixedScene(slot: slot, text: fixedScene.text(for: slot))
+            }
+        } else {
+            for slot in slotNames {
+                overlay.render(slot: slot, snapshot: store.snapshot(for: slot))
+            }
+        }
+    }
+
+    private func resetSceneSelection() {
+        sceneSelectionWorkItem?.cancel()
+        sceneSelectionWorkItem = nil
+        sceneSelectionActive = false
+        sceneSelectionIndex = 0
+    }
+
+    private func beginSceneSelection() {
+        guard modeEnabled else { return }
+        guard !clipboardOperationInProgress else {
+            emit(["state": "scene_selection_ignored", "reason": "clipboard_busy"])
+            return
+        }
+        let choices = sceneChoices
+        sceneSelectionActive = true
+        sceneSelectionIndex = choices.firstIndex(where: { $0.id == activeSceneID }) ?? 0
+        renderSceneChoice(choices[sceneSelectionIndex], isSelecting: true)
+        emit([
+            "state": "scene_selection_started",
+            "sceneId": choices[sceneSelectionIndex].id,
+            "sceneName": choices[sceneSelectionIndex].name,
+        ])
+    }
+
+    private func scheduleSceneAutoConfirm() {
+        sceneSelectionWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.commitSceneSelection(reason: "idle_timeout")
+        }
+        sceneSelectionWorkItem = workItem
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + .milliseconds(sceneSelectionAutoConfirmMilliseconds),
+            execute: workItem
+        )
+    }
+
+    private func rotateSceneSelection(delta: Int) {
+        guard modeEnabled, sceneSelectionActive else {
+            emit(["state": "scene_rotation_ignored", "reason": "selector_inactive"])
+            return
+        }
+        let choices = sceneChoices
+        guard choices.count > 1, delta != 0 else { return }
+        let count = choices.count
+        sceneSelectionIndex = (sceneSelectionIndex + (delta % count) + count) % count
+        let choice = choices[sceneSelectionIndex]
+        renderSceneChoice(choice, isSelecting: true)
+        scheduleSceneAutoConfirm()
+        emit([
+            "state": "scene_selection_previewed",
+            "sceneId": choice.id,
+            "sceneName": choice.name,
+            "delta": delta,
+        ])
+    }
+
+    private func commitSceneSelection(reason: String) {
+        guard sceneSelectionActive else { return }
+        let choices = sceneChoices
+        guard choices.indices.contains(sceneSelectionIndex) else {
+            resetSceneSelection()
+            renderSceneChoice(activeScene, isSelecting: false)
+            return
+        }
+        let selected = choices[sceneSelectionIndex]
+        let changed = activeSceneID != selected.id
+        activeSceneID = selected.id
+        resetSceneSelection()
+        renderSceneChoice(selected, isSelecting: false)
+        emit([
+            "state": "scene_selected",
+            "sceneId": selected.id,
+            "sceneName": selected.name,
+            "reason": reason,
+            "transientSlotsRetained": changed,
+        ])
+    }
+
+    private func handleDialPress() {
+        if sceneSelectionActive {
+            commitSceneSelection(reason: "dial_press")
+        } else {
+            beginSceneSelection()
+        }
+    }
+
+    private func openSceneManager() {
+        let manager = SceneManagerController(scenes: fixedScenes) { [weak self] scenes in
+            guard let self else { return }
+            try self.fixedSceneVault.save(scenes)
+            self.fixedScenes = scenes
+            if self.activeSceneID != transientSceneID,
+               !scenes.contains(where: { $0.id == self.activeSceneID }) {
+                self.activeSceneID = transientSceneID
+            }
+            if self.sceneSelectionActive {
+                self.sceneSelectionIndex = self.sceneChoices.firstIndex(where: { $0.id == self.activeSceneID }) ?? 0
+            }
+            self.renderSceneChoice(self.activeScene, isSelecting: self.sceneSelectionActive)
+            emit(["state": "fixed_scenes_saved", "count": scenes.count])
+        }
+        sceneManager = manager
+        NSApp.activate(ignoringOtherApps: true)
+        manager.showWindow(nil)
+        manager.window?.makeKeyAndOrderFront(nil)
     }
 
     private func handle(
@@ -882,6 +1461,18 @@ private final class ClipboardController {
                 return
             }
             activate(slot: slot)
+        case 0x03:
+            guard modeEnabled else {
+                emit(["state": "firmware_event_ignored", "reason": "inactive_dial_press"])
+                return
+            }
+            handleDialPress()
+        case 0x04:
+            guard modeEnabled else {
+                emit(["state": "firmware_event_ignored", "reason": "inactive_dial_rotation"])
+                return
+            }
+            rotateSceneSelection(delta: Int(Int8(bitPattern: event.value)))
         default:
             emit(["state": "firmware_event_ignored", "reason": "unknown_event_type"])
         }
@@ -895,8 +1486,13 @@ private final class ClipboardController {
         let wasEnabled = modeEnabled
         modeEnabled = enabled
         if enabled {
+            resetSceneSelection()
+            activeSceneID = transientSceneID
             overlay.show()
+            renderSceneChoice(.transientDefault, isSelecting: false)
         } else {
+            resetSceneSelection()
+            activeSceneID = transientSceneID
             store.clear()
             busySlots.removeAll()
             overlay.clear()
@@ -919,6 +1515,10 @@ private final class ClipboardController {
     }
 
     private func activate(slot: String) {
+        guard !sceneSelectionActive else {
+            emit(["state": "slot_ignored", "slot": slot, "reason": "scene_selection_active"])
+            return
+        }
         guard AXIsProcessTrusted() else {
             overlay.render(slot: slot, status: "需要开启辅助功能权限")
             emit(["state": "slot_ignored", "slot": slot, "reason": "permission_required"])
@@ -926,6 +1526,15 @@ private final class ClipboardController {
         }
         guard !clipboardOperationInProgress, !busySlots.contains(slot) else {
             emit(["state": "slot_ignored", "slot": slot, "reason": "clipboard_busy"])
+            return
+        }
+        if let fixedScene = activeScene.fixedScene {
+            guard let text = fixedScene.text(for: slot) else {
+                overlay.render(slot: slot, status: "固定场景未设置")
+                emit(["state": "fixed_slot_ignored", "slot": slot, "reason": "empty_content"])
+                return
+            }
+            pasteFixed(slot: slot, text: text)
             return
         }
         if store.contains(slot) {
@@ -993,15 +1602,31 @@ private final class ClipboardController {
 
     private func paste(slot: String) {
         guard let payload = store.take(slot) else { return }
+        paste(payload: payload, slot: slot, clearsSlotAfterPaste: true)
+    }
+
+    private func pasteFixed(slot: String, text: String) {
+        paste(payload: .text(text), slot: slot, clearsSlotAfterPaste: false)
+    }
+
+    private func paste(
+        payload: PasteboardSnapshot,
+        slot: String,
+        clearsSlotAfterPaste: Bool
+    ) {
         clipboardOperationInProgress = true
         busySlots.insert(slot)
         let pasteboard = NSPasteboard.general
         let original = PasteboardSnapshot.capture(pasteboard)
         guard payload.write(to: pasteboard) else {
-            store.put(payload, in: slot)
+            if clearsSlotAfterPaste { store.put(payload, in: slot) }
             clipboardOperationInProgress = false
             busySlots.remove(slot)
-            overlay.render(slot: slot, snapshot: payload)
+            if clearsSlotAfterPaste {
+                overlay.render(slot: slot, snapshot: payload)
+            } else {
+                overlay.renderFixedScene(slot: slot, text: activeScene.fixedScene?.text(for: slot))
+            }
             emit(["state": "paste_failed", "slot": slot, "reason": "pasteboard_write_failed"])
             return
         }
@@ -1011,8 +1636,14 @@ private final class ClipboardController {
             postCommandKey("v")
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120)) { [weak self] in
-            self?.overlay.render(slot: slot, snapshot: nil)
-            emit(["state": "slot_pasted_and_cleared", "slot": slot])
+            guard let self else { return }
+            if clearsSlotAfterPaste {
+                self.overlay.render(slot: slot, snapshot: nil)
+                emit(["state": "slot_pasted_and_cleared", "slot": slot])
+            } else {
+                self.overlay.renderFixedScene(slot: slot, text: self.activeScene.fixedScene?.text(for: slot))
+                emit(["state": "fixed_slot_pasted", "slot": slot])
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(550)) { [weak self] in
             original.write(to: pasteboard)
@@ -1091,6 +1722,11 @@ private func runSelfTest() {
     precondition(store.take("S1")?.isEmpty == false)
     precondition(!store.contains("S1"))
 
+    let fixedScene = FixedClipboardScene(name: "自检场景", slots: ["S1": "可重复粘贴"])
+    precondition(fixedScene.text(for: "S1") == "可重复粘贴")
+    precondition(fixedScene.text(for: "S2") == nil)
+    precondition(Int8(bitPattern: 0xFF) == -1)
+
     var report = [UInt8](repeating: 0, count: 63)
     report[0] = 0x06
     report[1] = 0
@@ -1123,6 +1759,8 @@ private func runSelfTest() {
     emit([
         "state": "self_test_passed",
         "slotCount": slotNames.count,
+        "directSceneCount": maximumDirectSceneCount,
+        "fixedSceneLimit": maximumFixedSceneCount,
         "holdMilliseconds": 3_000,
         "protocolReportId": 0x11,
         "protocolCommandKind": 0x06,

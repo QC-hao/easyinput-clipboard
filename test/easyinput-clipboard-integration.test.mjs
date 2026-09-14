@@ -27,6 +27,20 @@ test("production clipboard input uses EasyInput HID and preserves normal key act
   assert.deepEqual(contract.host.overlay.minimumSize, { width: 640, height: 300 });
   assert.equal(contract.host.overlay.exitReminder.durationMilliseconds, 1200);
   assert.equal(contract.host.overlay.exitReminder.clearsSlotsBeforeDisplay, true);
+  assert.equal(contract.host.sceneSelector.directSceneLimit, 8);
+  assert.equal(contract.host.sceneSelector.fixedSceneLimit, 7);
+  assert.equal(contract.host.sceneSelector.defaultSceneId, "transient-default");
+  assert.equal(contract.host.sceneSelector.resetToDefaultOnModeEntry, true);
+  assert.equal(contract.host.sceneSelector.entry, "dial-press");
+  assert.equal(contract.host.sceneSelector.rotation, "dial-signed-detent-delta");
+  assert.equal(contract.host.sceneSelector.autoConfirmMilliseconds, 1200);
+  assert.equal(contract.host.sceneSelector.pressConfirms, true);
+  assert.equal(contract.host.sceneSelector.ignoreSlotsWhileSelecting, true);
+  assert.equal(contract.host.sceneSelector.fixedSceneSlotBehavior, "paste-repeatedly");
+  assert.deepEqual(contract.host.sceneSelector.fixedContent.types, ["text", "url"]);
+  assert.equal(contract.host.sceneSelector.fixedContent.persistence, "macos-keychain");
+  assert.equal(contract.host.sceneSelector.firmwareEvents.dialPressed.eventType, "0x03");
+  assert.equal(contract.host.sceneSelector.firmwareEvents.dialRotated.eventType, "0x04");
 });
 
 test("production firmware delivery reuses the guarded EasyInput updater", async () => {
