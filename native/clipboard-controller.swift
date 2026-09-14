@@ -946,6 +946,7 @@ private final class ScenePageIndicatorView: NSView {
 }
 
 private final class SceneSelectionView: NSView {
+    let settingsButton = NSButton()
     let closeButton = NSButton()
     private let farLeftCard = SceneCarouselCardView(width: 110, height: 130)
     private let leftCard = SceneCarouselCardView(width: 152, height: 144)
@@ -979,6 +980,14 @@ private final class SceneSelectionView: NSView {
         title.alignment = .center
         title.translatesAutoresizingMaskIntoConstraints = false
         glassPanel.addSubview(title)
+
+        settingsButton.isBordered = false
+        settingsButton.image = NSImage(systemSymbolName: "gearshape.fill", accessibilityDescription: "打开设置")
+        settingsButton.contentTintColor = NSColor.white.withAlphaComponent(0.76)
+        settingsButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 19, weight: .regular)
+        settingsButton.toolTip = "设置"
+        settingsButton.translatesAutoresizingMaskIntoConstraints = false
+        glassPanel.addSubview(settingsButton)
 
         closeButton.isBordered = false
         closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "关闭剪贴板窗口")
@@ -1026,6 +1035,10 @@ private final class SceneSelectionView: NSView {
             glassPanel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -30),
             title.topAnchor.constraint(equalTo: glassPanel.topAnchor, constant: 20),
             title.centerXAnchor.constraint(equalTo: glassPanel.centerXAnchor),
+            settingsButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            settingsButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
+            settingsButton.widthAnchor.constraint(equalToConstant: 32),
+            settingsButton.heightAnchor.constraint(equalToConstant: 32),
             closeButton.topAnchor.constraint(equalTo: glassPanel.topAnchor, constant: 18),
             closeButton.trailingAnchor.constraint(equalTo: glassPanel.trailingAnchor, constant: -20),
             closeButton.widthAnchor.constraint(equalToConstant: 32),
@@ -1078,6 +1091,8 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
     private let exitNotice = NSVisualEffectView()
     private let dial = ModeDialView()
     private let mainStack = NSStackView()
+    private let modeTitleLabel = NSTextField(labelWithString: "剪贴板模式未开启")
+    private let modeHintLabel = NSTextField(labelWithString: "长按 S7 三秒进入 · 点击设置管理固定场景")
     private let sceneSelectionView = SceneSelectionView(knobImage: ClipboardOverlayController.loadKnobImage())
     private let frameAutosaveName = "EasyInputClipboardOverlay"
     private var frameBeforeSceneSelection: NSRect?
@@ -1085,6 +1100,9 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
     private var rows: [String: SlotRowView] = [:]
     private var exitHideWorkItem: DispatchWorkItem?
     var onManageScenes: (() -> Void)?
+    var onShowStatus: (() -> Void)?
+    var onOpenLoginItems: (() -> Void)?
+    var onQuit: (() -> Void)?
 
     override init() {
         panel = PassivePanel(
@@ -1111,19 +1129,34 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         panel.setFrameAutosaveName(frameAutosaveName)
         panel.setContentSize(NSSize(width: 780, height: 340))
         if hasSavedFrame { _ = panel.setFrameUsingName(frameAutosaveName) }
+        keepPanelFullyVisible()
         panel.delegate = self
 
-        statusItem.isVisible = false
         statusItem.button?.image = NSImage(systemSymbolName: "list.clipboard", accessibilityDescription: "EasyInput 剪贴板")
         statusItem.button?.toolTip = "EasyInput 剪贴板菜单"
         let statusMenu = NSMenu()
+        let menuTitle = NSMenuItem(title: "EasyInput 剪贴板", action: nil, keyEquivalent: "")
+        menuTitle.isEnabled = false
         let showItem = NSMenuItem(title: "显示剪贴板窗口", action: #selector(reopenFromStatusItem), keyEquivalent: "")
         showItem.target = self
         let manageItem = NSMenuItem(title: "管理固定场景…", action: #selector(manageScenesFromStatusItem), keyEquivalent: "")
         manageItem.target = self
+        let statusDetailsItem = NSMenuItem(title: "权限与连接状态…", action: #selector(showStatusFromStatusItem), keyEquivalent: "")
+        statusDetailsItem.target = self
+        let loginItem = NSMenuItem(title: "登录时自动启动…", action: #selector(openLoginItemsFromStatusItem), keyEquivalent: "")
+        loginItem.target = self
+        let quitItem = NSMenuItem(title: "退出 EasyInput 剪贴板…", action: #selector(quitFromStatusItem), keyEquivalent: "q")
+        quitItem.target = self
+        statusMenu.addItem(menuTitle)
+        statusMenu.addItem(.separator())
         statusMenu.addItem(showItem)
         statusMenu.addItem(manageItem)
+        statusMenu.addItem(statusDetailsItem)
+        statusMenu.addItem(loginItem)
+        statusMenu.addItem(.separator())
+        statusMenu.addItem(quitItem)
         statusItem.menu = statusMenu
+        statusItem.isVisible = true
 
         let effect = NSVisualEffectView()
         effect.material = .hudWindow
@@ -1136,21 +1169,29 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         effect.layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
         panel.contentView = effect
 
-        let title = NSTextField(labelWithString: "剪贴板模式")
-        title.font = .systemFont(ofSize: 15, weight: .semibold)
-        title.textColor = .labelColor
+        modeTitleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        modeTitleLabel.textColor = .labelColor
 
-        let hint = NSTextField(labelWithString: "拖动边缘调整大小 · 长按 S7 三秒退出")
-        hint.font = .systemFont(ofSize: 11)
-        hint.textColor = .secondaryLabelColor
+        modeHintLabel.font = .systemFont(ofSize: 11)
+        modeHintLabel.textColor = .secondaryLabelColor
 
-        let titleStack = NSStackView(views: [title, hint])
+        let titleStack = NSStackView(views: [modeTitleLabel, modeHintLabel])
         titleStack.orientation = .vertical
         titleStack.alignment = .leading
         titleStack.spacing = 2
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let settingsButton = NSButton()
+        settingsButton.isBordered = false
+        settingsButton.image = NSImage(systemSymbolName: "gearshape.fill", accessibilityDescription: "打开设置")
+        settingsButton.contentTintColor = .secondaryLabelColor
+        settingsButton.toolTip = "设置"
+        settingsButton.target = self
+        settingsButton.action = #selector(openSettingsFromButton)
+        settingsButton.translatesAutoresizingMaskIntoConstraints = false
+        settingsButton.widthAnchor.constraint(equalToConstant: 24).isActive = true
+        settingsButton.heightAnchor.constraint(equalToConstant: 24).isActive = true
         let closeButton = NSButton()
         closeButton.isBordered = false
         closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "关闭剪贴板窗口")
@@ -1162,7 +1203,7 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         closeButton.widthAnchor.constraint(equalToConstant: 24).isActive = true
         closeButton.heightAnchor.constraint(equalToConstant: 24).isActive = true
 
-        let header = NSStackView(views: [titleStack, spacer, closeButton])
+        let header = NSStackView(views: [titleStack, spacer, settingsButton, closeButton])
         header.orientation = .horizontal
         header.alignment = .centerY
         header.spacing = 8
@@ -1223,6 +1264,8 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         ])
 
         sceneSelectionView.isHidden = true
+        sceneSelectionView.settingsButton.target = self
+        sceneSelectionView.settingsButton.action = #selector(openSettingsFromButton)
         sceneSelectionView.closeButton.target = self
         sceneSelectionView.closeButton.action = #selector(hideFromCloseButton)
         effect.addSubview(sceneSelectionView)
@@ -1282,7 +1325,6 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         exitHideWorkItem?.cancel()
         exitHideWorkItem = nil
         exitNotice.isHidden = true
-        statusItem.isVisible = true
         panel.orderFrontRegardless()
     }
 
@@ -1291,13 +1333,11 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         exitHideWorkItem = nil
         exitNotice.isHidden = true
         panel.orderOut(nil)
-        statusItem.isVisible = false
     }
 
     func showExitReminderThenHide() {
         exitHideWorkItem?.cancel()
         setSceneSelectionPresented(false)
-        statusItem.isVisible = false
         exitNotice.isHidden = false
         panel.orderFrontRegardless()
         emit(["state": "overlay_exit_reminder_shown", "durationMilliseconds": 1_200])
@@ -1341,6 +1381,13 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         for slot in slotNames { render(slot: slot, snapshot: nil) }
     }
 
+    func renderModeState(enabled: Bool) {
+        modeTitleLabel.stringValue = enabled ? "剪贴板模式" : "剪贴板模式未开启"
+        modeHintLabel.stringValue = enabled
+            ? "拖动边缘调整大小 · 长按 S7 三秒退出"
+            : "长按 S7 三秒进入 · 点击设置管理固定场景"
+    }
+
     @objc private func hideFromCloseButton() {
         exitHideWorkItem?.cancel()
         exitHideWorkItem = nil
@@ -1358,6 +1405,22 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         onManageScenes?()
     }
 
+    @objc private func openSettingsFromButton() {
+        onManageScenes?()
+    }
+
+    @objc private func showStatusFromStatusItem() {
+        onShowStatus?()
+    }
+
+    @objc private func openLoginItemsFromStatusItem() {
+        onOpenLoginItems?()
+    }
+
+    @objc private func quitFromStatusItem() {
+        onQuit?()
+    }
+
     private func positionPanel() {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let visible = screen.visibleFrame
@@ -1366,6 +1429,17 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
             x: visible.maxX - frame.width - 20,
             y: visible.maxY - frame.height - 20
         ))
+    }
+
+    private func keepPanelFullyVisible() {
+        guard let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        let visible = screen.visibleFrame.insetBy(dx: 12, dy: 12)
+        var frame = panel.frame
+        frame.size.width = min(frame.width, visible.width)
+        frame.size.height = min(frame.height, visible.height)
+        frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - frame.width)
+        frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - frame.height)
+        panel.setFrame(frame, display: false)
     }
 
     private static func loadKnobImage() -> NSImage? {
@@ -1410,6 +1484,7 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
             panel.contentMinSize = NSSize(width: 640, height: 300)
             if let standardFrame = frameBeforeSceneSelection {
                 panel.setFrame(standardFrame, display: true)
+                keepPanelFullyVisible()
                 frameBeforeSceneSelection = nil
             }
         }
@@ -1590,6 +1665,9 @@ private final class ClipboardController {
             emit(["state": "fixed_scene_load_failed", "message": error.localizedDescription])
         }
         overlay.onManageScenes = { [weak self] in self?.openSceneManager() }
+        overlay.onShowStatus = { [weak self] in self?.showPermissionAndConnectionStatus() }
+        overlay.onOpenLoginItems = { [weak self] in self?.openLoginItemsSettings() }
+        overlay.onQuit = { [weak self] in self?.confirmQuitApplication() }
     }
 
     func start(discoverOnly: Bool = false) -> Bool {
@@ -1769,6 +1847,76 @@ private final class ClipboardController {
         manager.window?.makeKeyAndOrderFront(nil)
     }
 
+    private func showPermissionAndConnectionStatus() {
+        let accessibilityReady = AXIsProcessTrusted()
+        let inputMonitoringReady = CGPreflightListenEventAccess()
+        let hidListenerReady = hidReceiver != nil
+        let mark: (Bool) -> String = { $0 ? "已开启" : "需要设置" }
+
+        let alert = NSAlert()
+        alert.messageText = "权限与连接状态"
+        alert.informativeText = [
+            "辅助功能：\(mark(accessibilityReady))",
+            "输入监控：\(mark(inputMonitoringReady))",
+            "EasyInput HID 监听：\(hidListenerReady ? "已启动" : "等待权限")",
+            "HID 监听已启动不代表硬件当前已连接。",
+        ].joined(separator: "\n")
+        alert.alertStyle = accessibilityReady && inputMonitoringReady && hidListenerReady ? .informational : .warning
+        alert.addButton(withTitle: "完成")
+        alert.addButton(withTitle: "辅助功能设置")
+        alert.addButton(withTitle: "输入监控设置")
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        if response == .alertSecondButtonReturn {
+            openPrivacySettings(anchor: "Privacy_Accessibility")
+        } else if response == .alertThirdButtonReturn {
+            openPrivacySettings(anchor: "Privacy_ListenEvent")
+        }
+        emit([
+            "state": "settings_status_viewed",
+            "accessibilityReady": accessibilityReady,
+            "inputMonitoringReady": inputMonitoringReady,
+            "hidListenerReady": hidListenerReady,
+        ])
+    }
+
+    private func openPrivacySettings(anchor: String) {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    private func openLoginItemsSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") else { return }
+        NSWorkspace.shared.open(url)
+        emit(["state": "login_items_settings_opened"])
+    }
+
+    private func confirmQuitApplication() {
+        let alert = NSAlert()
+        alert.messageText = "退出 EasyInput 剪贴板？"
+        alert.informativeText = "后台剪贴板服务将停止，当前槽位会清空；下次登录电脑时会自动重新启动。"
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "退出")
+        alert.addButton(withTitle: "取消")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        store.clear()
+        emit(["state": "application_quit_requested"])
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = ["bootout", "gui/\(getuid())/com.easyinput.clipboard"]
+        do {
+            try process.run()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                NSApp.terminate(nil)
+            }
+        } catch {
+            emit(["state": "application_quit_bootout_failed", "message": error.localizedDescription])
+            NSApp.terminate(nil)
+        }
+    }
+
     private func handle(
         type: CGEventType,
         event: CGEvent
@@ -1884,6 +2032,7 @@ private final class ClipboardController {
     ) {
         let wasEnabled = modeEnabled
         modeEnabled = enabled
+        overlay.renderModeState(enabled: enabled)
         if enabled {
             resetSceneSelection()
             activeSceneID = transientSceneID

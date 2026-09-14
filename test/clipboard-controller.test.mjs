@@ -84,6 +84,17 @@ test("native source encodes the approved slot cycle and passive overlay", async 
   assert.match(source, /knob-background-v2\.png/u);
   assert.match(source, /hideFromCloseButton/u);
   assert.match(source, /reopenFromStatusItem/u);
+  assert.match(source, /EasyInput 剪贴板/u);
+  assert.match(source, /权限与连接状态…/u);
+  assert.match(source, /登录时自动启动…/u);
+  assert.match(source, /退出 EasyInput 剪贴板…/u);
+  assert.match(source, /gearshape\.fill/u);
+  assert.match(source, /renderModeState\(enabled:/u);
+  assert.match(source, /剪贴板模式未开启/u);
+  assert.match(source, /settings_status_viewed/u);
+  assert.match(source, /HID 监听已启动不代表硬件当前已连接/u);
+  assert.match(source, /keepPanelFullyVisible/u);
+  assert.doesNotMatch(source, /statusItem\.isVisible = false/u);
   assert.match(source, /showExitReminderThenHide/u);
   assert.match(source, /已退出剪贴板模式/u);
   assert.match(source, /槽位已清空/u);
