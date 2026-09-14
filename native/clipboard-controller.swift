@@ -764,40 +764,54 @@ private final class KnobBackdropView: NSView {
         bounds.fill()
 
         if let image {
-            let source = NSRect(
-                x: image.size.width * 0.40,
-                y: image.size.height * 0.26,
-                width: image.size.width * 0.53,
-                height: image.size.height * 0.58
-            )
-            let targetWidth = max(bounds.width * 0.54, 330)
-            let target = NSRect(x: -26, y: -12, width: targetWidth, height: bounds.height + 24)
+            let sourceAspect = image.size.width / image.size.height
+            let targetAspect = bounds.width / bounds.height
+            let source: NSRect
+            if sourceAspect > targetAspect {
+                let width = image.size.height * targetAspect
+                source = NSRect(
+                    x: (image.size.width - width) / 2,
+                    y: 0,
+                    width: width,
+                    height: image.size.height
+                )
+            } else {
+                let height = image.size.width / targetAspect
+                source = NSRect(
+                    x: 0,
+                    y: (image.size.height - height) / 2,
+                    width: image.size.width,
+                    height: height
+                )
+            }
             image.draw(
-                in: target,
+                in: bounds,
                 from: source,
                 operation: .sourceOver,
-                fraction: 0.36,
+                fraction: 0.88,
                 respectFlipped: true,
                 hints: [.interpolation: NSImageInterpolation.high]
             )
         }
 
         let shade = NSGradient(colorsAndLocations:
-            (NSColor(calibratedWhite: 0.02, alpha: 0.18), 0.0),
-            (NSColor(calibratedWhite: 0.02, alpha: 0.62), 0.42),
-            (NSColor(calibratedWhite: 0.02, alpha: 0.94), 1.0)
+            (NSColor(calibratedWhite: 0.02, alpha: 0.04), 0.0),
+            (NSColor(calibratedWhite: 0.02, alpha: 0.10), 0.36),
+            (NSColor(calibratedWhite: 0.02, alpha: 0.30), 1.0)
         )
         shade?.draw(in: bounds, angle: 0)
     }
 }
 
 private final class SceneCarouselCardView: NSView {
+    private let visualHeight: CGFloat
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let positionLabel = NSTextField(labelWithString: "")
     private var emphasized = false
 
     init(width: CGFloat, height: CGFloat) {
+        visualHeight = height
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
@@ -826,7 +840,7 @@ private final class SceneCarouselCardView: NSView {
             labels.centerYAnchor.constraint(equalTo: centerYAnchor),
             labels.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
             labels.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
-            iconView.widthAnchor.constraint(equalToConstant: height > 120 ? 38 : 28),
+            iconView.widthAnchor.constraint(equalToConstant: height > 200 ? 52 : (height > 160 ? 40 : 30)),
             iconView.heightAnchor.constraint(equalTo: iconView.widthAnchor),
         ])
     }
@@ -838,15 +852,16 @@ private final class SceneCarouselCardView: NSView {
         nameLabel.stringValue = name ?? ""
         positionLabel.stringValue = position ?? ""
         isHidden = name == nil
-        alphaValue = emphasized ? 1 : 0.54
+        alphaValue = emphasized ? 1 : (visualHeight > 160 ? 0.62 : 0.30)
         iconView.image = NSImage(
             systemSymbolName: emphasized ? "doc.on.clipboard.fill" : "doc.text",
             accessibilityDescription: nil
         )
         iconView.contentTintColor = emphasized ? .white : .secondaryLabelColor
-        nameLabel.font = .systemFont(ofSize: emphasized ? 18 : 14, weight: emphasized ? .bold : .semibold)
+        let sideFontSize: CGFloat = visualHeight > 160 ? 17 : 14
+        nameLabel.font = .systemFont(ofSize: emphasized ? 23 : sideFontSize, weight: emphasized ? .bold : .semibold)
         nameLabel.textColor = emphasized ? .white : .secondaryLabelColor
-        positionLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        positionLabel.font = .monospacedDigitSystemFont(ofSize: emphasized ? 14 : 11, weight: .medium)
         positionLabel.textColor = .secondaryLabelColor
         setAccessibilityLabel(name ?? "")
         needsDisplay = true
@@ -855,7 +870,8 @@ private final class SceneCarouselCardView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         let rect = bounds.insetBy(dx: 1.5, dy: 1.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 25, yRadius: 25)
+        let cornerRadius = min(34, bounds.height * 0.14)
+        let path = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
         let fill = emphasized
             ? NSColor.systemOrange.withAlphaComponent(0.22)
             : NSColor(calibratedWhite: 0.16, alpha: 0.68)
@@ -866,7 +882,7 @@ private final class SceneCarouselCardView: NSView {
         if emphasized {
             let glow = NSShadow()
             glow.shadowColor = NSColor.systemOrange.withAlphaComponent(0.42)
-            glow.shadowBlurRadius = 16
+            glow.shadowBlurRadius = 24
             glow.shadowOffset = .zero
             NSGraphicsContext.saveGraphicsState()
             glow.set()
@@ -904,8 +920,8 @@ private final class ScenePageIndicatorView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        let dot: CGFloat = 7
-        let gap: CGFloat = 8
+        let dot: CGFloat = 8
+        let gap: CGFloat = 10
         let totalWidth = CGFloat(maximumDirectSceneCount) * dot + CGFloat(maximumDirectSceneCount - 1) * gap
         let startX = bounds.midX - totalWidth / 2
         for index in 0..<maximumDirectSceneCount {
@@ -931,9 +947,11 @@ private final class ScenePageIndicatorView: NSView {
 
 private final class SceneSelectionView: NSView {
     let closeButton = NSButton()
-    private let leftCard = SceneCarouselCardView(width: 138, height: 108)
-    private let selectedCard = SceneCarouselCardView(width: 204, height: 138)
-    private let rightCard = SceneCarouselCardView(width: 138, height: 108)
+    private let farLeftCard = SceneCarouselCardView(width: 110, height: 130)
+    private let leftCard = SceneCarouselCardView(width: 152, height: 144)
+    private let selectedCard = SceneCarouselCardView(width: 190, height: 176)
+    private let rightCard = SceneCarouselCardView(width: 152, height: 144)
+    private let farRightCard = SceneCarouselCardView(width: 110, height: 130)
     private let pageIndicator = ScenePageIndicatorView()
 
     init(knobImage: NSImage?) {
@@ -943,37 +961,50 @@ private final class SceneSelectionView: NSView {
         let backdrop = KnobBackdropView(image: knobImage)
         addSubview(backdrop)
 
+        let glassPanel = NSVisualEffectView()
+        glassPanel.material = .hudWindow
+        glassPanel.blendingMode = .withinWindow
+        glassPanel.state = .active
+        glassPanel.wantsLayer = true
+        glassPanel.layer?.cornerRadius = 24
+        glassPanel.layer?.masksToBounds = true
+        glassPanel.layer?.borderWidth = 1.2
+        glassPanel.layer?.borderColor = NSColor.white.withAlphaComponent(0.20).cgColor
+        glassPanel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassPanel)
+
         let title = NSTextField(labelWithString: "选择剪贴板场景")
-        title.font = .systemFont(ofSize: 22, weight: .semibold)
+        title.font = .systemFont(ofSize: 28, weight: .semibold)
         title.textColor = .white
         title.alignment = .center
         title.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(title)
+        glassPanel.addSubview(title)
 
         closeButton.isBordered = false
         closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "关闭剪贴板窗口")
-        closeButton.contentTintColor = NSColor.white.withAlphaComponent(0.72)
+        closeButton.contentTintColor = NSColor.white.withAlphaComponent(0.82)
+        closeButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 22, weight: .regular)
         closeButton.toolTip = "隐藏窗口；可从菜单栏重新打开"
         closeButton.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(closeButton)
+        glassPanel.addSubview(closeButton)
 
-        let carousel = NSStackView(views: [leftCard, selectedCard, rightCard])
+        let carousel = NSStackView(views: [farLeftCard, leftCard, selectedCard, rightCard, farRightCard])
         carousel.orientation = .horizontal
         carousel.alignment = .centerY
         carousel.spacing = 12
         carousel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(carousel)
+        glassPanel.addSubview(carousel)
 
         pageIndicator.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(pageIndicator)
+        glassPanel.addSubview(pageIndicator)
 
         let primaryHint = NSTextField(labelWithString: "转动旋钮切换 · 按下确认")
-        primaryHint.font = .systemFont(ofSize: 14, weight: .semibold)
+        primaryHint.font = .systemFont(ofSize: 16, weight: .semibold)
         primaryHint.textColor = NSColor.white.withAlphaComponent(0.90)
         primaryHint.alignment = .center
 
         let secondaryHint = NSTextField(labelWithString: "停转 1.2 秒后自动选择")
-        secondaryHint.font = .systemFont(ofSize: 11, weight: .regular)
+        secondaryHint.font = .systemFont(ofSize: 12, weight: .regular)
         secondaryHint.textColor = NSColor.white.withAlphaComponent(0.52)
         secondaryHint.alignment = .center
 
@@ -982,28 +1013,32 @@ private final class SceneSelectionView: NSView {
         hints.alignment = .centerX
         hints.spacing = 3
         hints.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(hints)
+        glassPanel.addSubview(hints)
 
         NSLayoutConstraint.activate([
             backdrop.leadingAnchor.constraint(equalTo: leadingAnchor),
             backdrop.trailingAnchor.constraint(equalTo: trailingAnchor),
             backdrop.topAnchor.constraint(equalTo: topAnchor),
             backdrop.bottomAnchor.constraint(equalTo: bottomAnchor),
-            title.topAnchor.constraint(equalTo: topAnchor, constant: 16),
-            title.centerXAnchor.constraint(equalTo: centerXAnchor, constant: 28),
-            closeButton.topAnchor.constraint(equalTo: topAnchor, constant: 14),
-            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            closeButton.widthAnchor.constraint(equalToConstant: 28),
-            closeButton.heightAnchor.constraint(equalToConstant: 28),
-            carousel.centerXAnchor.constraint(equalTo: centerXAnchor, constant: 28),
-            carousel.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -7),
-            pageIndicator.topAnchor.constraint(equalTo: selectedCard.bottomAnchor, constant: 8),
+            glassPanel.leadingAnchor.constraint(equalTo: centerXAnchor, constant: -180),
+            glassPanel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -32),
+            glassPanel.topAnchor.constraint(equalTo: topAnchor, constant: 30),
+            glassPanel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -30),
+            title.topAnchor.constraint(equalTo: glassPanel.topAnchor, constant: 20),
+            title.centerXAnchor.constraint(equalTo: glassPanel.centerXAnchor),
+            closeButton.topAnchor.constraint(equalTo: glassPanel.topAnchor, constant: 18),
+            closeButton.trailingAnchor.constraint(equalTo: glassPanel.trailingAnchor, constant: -20),
+            closeButton.widthAnchor.constraint(equalToConstant: 32),
+            closeButton.heightAnchor.constraint(equalToConstant: 32),
+            carousel.centerXAnchor.constraint(equalTo: glassPanel.centerXAnchor),
+            carousel.centerYAnchor.constraint(equalTo: glassPanel.centerYAnchor),
+            pageIndicator.topAnchor.constraint(equalTo: selectedCard.bottomAnchor, constant: 10),
             pageIndicator.centerXAnchor.constraint(equalTo: selectedCard.centerXAnchor),
-            pageIndicator.widthAnchor.constraint(equalToConstant: 120),
-            pageIndicator.heightAnchor.constraint(equalToConstant: 10),
-            hints.topAnchor.constraint(equalTo: pageIndicator.bottomAnchor, constant: 7),
+            pageIndicator.widthAnchor.constraint(equalToConstant: 150),
+            pageIndicator.heightAnchor.constraint(equalToConstant: 12),
+            hints.topAnchor.constraint(equalTo: pageIndicator.bottomAnchor, constant: 9),
             hints.centerXAnchor.constraint(equalTo: selectedCard.centerXAnchor),
-            hints.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -12),
+            hints.bottomAnchor.constraint(lessThanOrEqualTo: glassPanel.bottomAnchor, constant: -14),
         ])
     }
 
@@ -1014,17 +1049,20 @@ private final class SceneSelectionView: NSView {
         let index = max(0, min(selectedIndex, names.count - 1))
         let previousIndex = (index - 1 + names.count) % names.count
         let nextIndex = (index + 1) % names.count
-        let adjacentName: (Int) -> String? = { candidate in
-            names.count > 1 ? names[candidate] : nil
+        let sceneName: (Int) -> String? = { offset in
+            guard names.count > abs(offset) else { return nil }
+            return names[(index + offset + names.count * 2) % names.count]
         }
 
-        leftCard.render(name: adjacentName(previousIndex), emphasized: false)
+        farLeftCard.render(name: sceneName(-2), emphasized: false)
+        leftCard.render(name: names.count > 1 ? names[previousIndex] : nil, emphasized: false)
         selectedCard.render(
             name: names[index],
             position: "\(index + 1) / \(maximumDirectSceneCount)",
             emphasized: true
         )
-        rightCard.render(name: adjacentName(nextIndex), emphasized: false)
+        rightCard.render(name: names.count > 1 ? names[nextIndex] : nil, emphasized: false)
+        farRightCard.render(name: sceneName(2), emphasized: false)
         pageIndicator.render(activeIndex: index, availableCount: names.count)
     }
 }
@@ -1042,6 +1080,8 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
     private let mainStack = NSStackView()
     private let sceneSelectionView = SceneSelectionView(knobImage: ClipboardOverlayController.loadKnobImage())
     private let frameAutosaveName = "EasyInputClipboardOverlay"
+    private var frameBeforeSceneSelection: NSRect?
+    private var sceneSelectionPresented = false
     private var rows: [String: SlotRowView] = [:]
     private var exitHideWorkItem: DispatchWorkItem?
     var onManageScenes: (() -> Void)?
@@ -1231,11 +1271,11 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
     }
 
     func windowDidMove(_ notification: Notification) {
-        panel.saveFrame(usingName: frameAutosaveName)
+        if !sceneSelectionPresented { panel.saveFrame(usingName: frameAutosaveName) }
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
-        panel.saveFrame(usingName: frameAutosaveName)
+        if !sceneSelectionPresented { panel.saveFrame(usingName: frameAutosaveName) }
     }
 
     func show() {
@@ -1256,6 +1296,7 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
 
     func showExitReminderThenHide() {
         exitHideWorkItem?.cancel()
+        setSceneSelectionPresented(false)
         statusItem.isVisible = false
         exitNotice.isHidden = false
         panel.orderFrontRegardless()
@@ -1288,6 +1329,7 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         let safeIndex = names.indices.contains(selectedIndex) ? selectedIndex : 0
         let name = names.indices.contains(safeIndex) ? names[safeIndex] : "默认临时"
         dial.renderScene(name: name, isSelecting: isSelecting)
+        setSceneSelectionPresented(isSelecting)
         mainStack.isHidden = isSelecting
         sceneSelectionView.isHidden = !isSelecting
         if isSelecting {
@@ -1327,7 +1369,7 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
     }
 
     private static func loadKnobImage() -> NSImage? {
-        if let bundled = Bundle.main.url(forResource: "knob-background", withExtension: "png"),
+        if let bundled = Bundle.main.url(forResource: "knob-background-v2", withExtension: "png"),
            let image = NSImage(contentsOf: bundled) {
             return image
         }
@@ -1335,8 +1377,42 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         let developmentAsset = executable
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-            .appendingPathComponent("resources/knob-background.png")
+            .appendingPathComponent("resources/knob-background-v2.png")
         return NSImage(contentsOf: developmentAsset)
+    }
+
+    private func setSceneSelectionPresented(_ presented: Bool) {
+        guard presented != sceneSelectionPresented else { return }
+        sceneSelectionPresented = presented
+        if presented {
+            frameBeforeSceneSelection = panel.frame
+            let current = panel.frame
+            let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first
+            let available = screen?.visibleFrame ?? current
+            let targetSize = NSSize(
+                width: min(max(current.width, 980), available.width - 24),
+                height: min(max(current.height, 420), available.height - 24)
+            )
+            panel.minSize = NSSize(width: min(900, targetSize.width), height: min(390, targetSize.height))
+            panel.contentMinSize = panel.minSize
+            var target = NSRect(
+                x: current.maxX - targetSize.width,
+                y: current.maxY - targetSize.height,
+                width: targetSize.width,
+                height: targetSize.height
+            )
+            let insetVisible = available.insetBy(dx: 12, dy: 12)
+            target.origin.x = min(max(target.origin.x, insetVisible.minX), insetVisible.maxX - target.width)
+            target.origin.y = min(max(target.origin.y, insetVisible.minY), insetVisible.maxY - target.height)
+            panel.setFrame(target, display: true)
+        } else {
+            panel.minSize = NSSize(width: 640, height: 300)
+            panel.contentMinSize = NSSize(width: 640, height: 300)
+            if let standardFrame = frameBeforeSceneSelection {
+                panel.setFrame(standardFrame, display: true)
+                frameBeforeSceneSelection = nil
+            }
+        }
     }
 }
 

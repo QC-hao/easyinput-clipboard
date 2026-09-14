@@ -78,6 +78,10 @@ test("native source encodes the approved slot cycle and passive overlay", async 
   assert.match(source, /maximumDirectSceneCount/u);
   assert.match(source, /mainStack\.isHidden = isSelecting/u);
   assert.match(source, /sceneSelectionView\.isHidden = !isSelecting/u);
+  assert.match(source, /frameBeforeSceneSelection/u);
+  assert.match(source, /width: min\(max\(current\.width, 980\)/u);
+  assert.match(source, /height: min\(max\(current\.height, 420\)/u);
+  assert.match(source, /knob-background-v2\.png/u);
   assert.match(source, /hideFromCloseButton/u);
   assert.match(source, /reopenFromStatusItem/u);
   assert.match(source, /showExitReminderThenHide/u);
