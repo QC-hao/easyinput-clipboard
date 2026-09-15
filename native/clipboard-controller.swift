@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Foundation
 import IOKit.hid
+import QuartzCore
 import Security
 
 private let slotNames = ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"]
@@ -9,11 +10,55 @@ private let hardwareLayout = [
     ["S8", "S7", "S6", "S5"],
     ["S4", "S3", "S2", "S1"],
 ]
+
+private let sceneAccentPalette: [NSColor] = [
+    .systemGreen,
+    .systemOrange,
+    .systemBlue,
+    .systemPurple,
+    .systemTeal,
+    .systemPink,
+    .systemYellow,
+    .systemIndigo,
+]
+
+private func sceneAccentColor(for index: Int) -> NSColor {
+    sceneAccentPalette[max(0, index) % sceneAccentPalette.count]
+}
 private let syntheticEventTag: Int64 = 0x4549434C
 private let transientSceneID = "transient-default"
 private let maximumDirectSceneCount = 8
 private let maximumFixedSceneCount = maximumDirectSceneCount - 1
-private let sceneSelectionAutoConfirmMilliseconds = 1_200
+private let sceneSelectionAutoConfirmMilliseconds = 5_000
+private let sceneRotationQuietMilliseconds = 250
+private let hardwareExitConfirmationMilliseconds = 1_500
+private let clipboardControlFeatureReportID: CFIndex = 0x10
+private let clipboardControlPayloadLength = 63
+
+private func consumeSceneRotationStep(
+    delta: Int,
+    burstDirection: inout Int
+) -> Int? {
+    guard delta != 0 else { return nil }
+    let direction = delta > 0 ? 1 : -1
+    guard burstDirection != direction else { return nil }
+    burstDirection = direction
+    return direction
+}
+
+private func makeClipboardModeExitReport(requestID: UInt32) -> [UInt8] {
+    var report = [UInt8](repeating: 0, count: clipboardControlPayloadLength)
+    report[0] = 0x45 // E
+    report[1] = 0x49 // I
+    report[2] = 0x43 // C
+    report[3] = 0x01 // Clipboard host-control protocol v1
+    report[4] = 0x01 // Exit clipboard mode
+    report[5] = UInt8(requestID & 0xFF)
+    report[6] = UInt8((requestID >> 8) & 0xFF)
+    report[7] = UInt8((requestID >> 16) & 0xFF)
+    report[8] = UInt8((requestID >> 24) & 0xFF)
+    return report
+}
 
 private struct KeyMap: Codable {
     let S1: Int
@@ -678,6 +723,7 @@ private final class ModeDialView: NSView {
     private let titleLabel = NSTextField(labelWithString: "剪贴板场景")
     private let stateLabel = NSTextField(labelWithString: "默认临时")
     private let hintLabel = NSTextField(labelWithString: "按旋钮切换场景")
+    private var accentColor = NSColor.systemGreen
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -716,13 +762,15 @@ private final class ModeDialView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func renderScene(name: String, isSelecting: Bool) {
+    func renderScene(name: String, isSelecting: Bool, accentColor: NSColor) {
+        self.accentColor = accentColor
         titleLabel.stringValue = isSelecting ? "选择剪贴板场景" : "剪贴板场景"
         stateLabel.stringValue = name
-        stateLabel.textColor = isSelecting ? .systemOrange : .systemGreen
+        stateLabel.textColor = accentColor
         hintLabel.stringValue = isSelecting
             ? "转动旋钮预览 · 再按确认"
             : "按旋钮切换 · S7 长按退出"
+        needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -734,16 +782,63 @@ private final class ModeDialView: NSView {
             width: diameter,
             height: diameter
         )
-        NSColor.controlBackgroundColor.withAlphaComponent(0.42).setFill()
+        let glow = NSShadow()
+        glow.shadowColor = accentColor.withAlphaComponent(0.26)
+        glow.shadowBlurRadius = 22
+        glow.shadowOffset = .zero
+        NSGraphicsContext.saveGraphicsState()
+        glow.set()
+        accentColor.withAlphaComponent(0.12).setFill()
         NSBezierPath(ovalIn: circleRect).fill()
-        NSColor.separatorColor.withAlphaComponent(0.72).setStroke()
+        NSGraphicsContext.restoreGraphicsState()
+        accentColor.withAlphaComponent(0.58).setStroke()
         let outer = NSBezierPath(ovalIn: circleRect)
         outer.lineWidth = 1.5
         outer.stroke()
         let inner = NSBezierPath(ovalIn: circleRect.insetBy(dx: 7, dy: 7))
         inner.lineWidth = 1
-        NSColor.separatorColor.withAlphaComponent(0.30).setStroke()
+        accentColor.withAlphaComponent(0.22).setStroke()
         inner.stroke()
+    }
+}
+
+private final class SceneAmbientGlowView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 86
+        layer?.shadowOffset = .zero
+        layer?.shadowRadius = 52
+        layer?.shadowOpacity = 0.42
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func render(color: NSColor, animated: Bool) {
+        guard let layer else { return }
+        let backgroundColor = color.withAlphaComponent(0.13).cgColor
+        let shadowColor = color.withAlphaComponent(0.74).cgColor
+        let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+
+        if shouldAnimate {
+            let background = CABasicAnimation(keyPath: "backgroundColor")
+            background.fromValue = layer.presentation()?.backgroundColor ?? layer.backgroundColor
+            background.toValue = backgroundColor
+            background.duration = 0.45
+            background.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            layer.add(background, forKey: "scene-light-background")
+
+            let shadow = CABasicAnimation(keyPath: "shadowColor")
+            shadow.fromValue = layer.presentation()?.shadowColor ?? layer.shadowColor
+            shadow.toValue = shadowColor
+            shadow.duration = 0.45
+            shadow.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            layer.add(shadow, forKey: "scene-light-shadow")
+        }
+
+        layer.backgroundColor = backgroundColor
+        layer.shadowColor = shadowColor
     }
 }
 
@@ -809,6 +904,7 @@ private final class SceneCarouselCardView: NSView {
     private let nameLabel = NSTextField(labelWithString: "")
     private let positionLabel = NSTextField(labelWithString: "")
     private var emphasized = false
+    private var accentColor = NSColor.systemOrange
 
     init(width: CGFloat, height: CGFloat) {
         visualHeight = height
@@ -847,8 +943,14 @@ private final class SceneCarouselCardView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func render(name: String?, position: String? = nil, emphasized: Bool) {
+    func render(
+        name: String?,
+        position: String? = nil,
+        emphasized: Bool,
+        accentColor: NSColor = .systemOrange
+    ) {
         self.emphasized = emphasized
+        self.accentColor = accentColor
         nameLabel.stringValue = name ?? ""
         positionLabel.stringValue = position ?? ""
         isHidden = name == nil
@@ -873,15 +975,15 @@ private final class SceneCarouselCardView: NSView {
         let cornerRadius = min(34, bounds.height * 0.14)
         let path = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
         let fill = emphasized
-            ? NSColor.systemOrange.withAlphaComponent(0.22)
+            ? accentColor.withAlphaComponent(0.22)
             : NSColor(calibratedWhite: 0.16, alpha: 0.68)
         let border = emphasized
-            ? NSColor.systemOrange.withAlphaComponent(0.94)
+            ? accentColor.withAlphaComponent(0.94)
             : NSColor.white.withAlphaComponent(0.13)
 
         if emphasized {
             let glow = NSShadow()
-            glow.shadowColor = NSColor.systemOrange.withAlphaComponent(0.42)
+            glow.shadowColor = accentColor.withAlphaComponent(0.42)
             glow.shadowBlurRadius = 24
             glow.shadowOffset = .zero
             NSGraphicsContext.saveGraphicsState()
@@ -903,6 +1005,7 @@ private final class SceneCarouselCardView: NSView {
 private final class ScenePageIndicatorView: NSView {
     private var activeIndex = 0
     private var availableCount = 1
+    private var accentColor = NSColor.systemOrange
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -911,9 +1014,10 @@ private final class ScenePageIndicatorView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func render(activeIndex: Int, availableCount: Int) {
+    func render(activeIndex: Int, availableCount: Int, accentColor: NSColor) {
         self.activeIndex = max(0, min(activeIndex, maximumDirectSceneCount - 1))
         self.availableCount = max(1, min(availableCount, maximumDirectSceneCount))
+        self.accentColor = accentColor
         setAccessibilityLabel("场景 \(self.activeIndex + 1)，共 \(maximumDirectSceneCount) 个位置")
         needsDisplay = true
     }
@@ -933,7 +1037,7 @@ private final class ScenePageIndicatorView: NSView {
             )
             let color: NSColor
             if index == activeIndex {
-                color = .systemOrange
+                color = accentColor
             } else if index < availableCount {
                 color = NSColor.white.withAlphaComponent(0.46)
             } else {
@@ -945,15 +1049,82 @@ private final class ScenePageIndicatorView: NSView {
     }
 }
 
+private final class SceneCarouselLaneView: NSView {
+    private let farLeftCard = SceneCarouselCardView(width: 94, height: 112)
+    private let leftCard = SceneCarouselCardView(width: 130, height: 124)
+    private let selectedCard = SceneCarouselCardView(width: 164, height: 152)
+    private let rightCard = SceneCarouselCardView(width: 130, height: 124)
+    private let farRightCard = SceneCarouselCardView(width: 94, height: 112)
+    private let carousel = NSStackView()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+
+        for card in [farLeftCard, leftCard, selectedCard, rightCard, farRightCard] {
+            carousel.addArrangedSubview(card)
+        }
+        carousel.orientation = .horizontal
+        carousel.alignment = .centerY
+        carousel.spacing = 10
+        carousel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(carousel)
+
+        NSLayoutConstraint.activate([
+            carousel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            carousel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            carousel.topAnchor.constraint(equalTo: topAnchor),
+            carousel.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func render(names: [String], selectedIndex: Int, accentColor: NSColor) {
+        guard !names.isEmpty else { return }
+        let index = max(0, min(selectedIndex, names.count - 1))
+        let previousIndex = (index - 1 + names.count) % names.count
+        let nextIndex = (index + 1) % names.count
+        let sceneName: (Int) -> String? = { offset in
+            guard names.count > abs(offset) else { return nil }
+            return names[(index + offset + names.count * 2) % names.count]
+        }
+
+        farLeftCard.render(name: sceneName(-2), emphasized: false)
+        leftCard.render(name: names.count > 1 ? names[previousIndex] : nil, emphasized: false)
+        selectedCard.render(
+            name: names[index],
+            position: "\(index + 1) / \(maximumDirectSceneCount)",
+            emphasized: true,
+            accentColor: accentColor
+        )
+        rightCard.render(name: names.count > 1 ? names[nextIndex] : nil, emphasized: false)
+        farRightCard.render(name: sceneName(2), emphasized: false)
+    }
+}
+
 private final class SceneSelectionView: NSView {
     let settingsButton = NSButton()
     let closeButton = NSButton()
-    private let farLeftCard = SceneCarouselCardView(width: 110, height: 130)
-    private let leftCard = SceneCarouselCardView(width: 152, height: 144)
-    private let selectedCard = SceneCarouselCardView(width: 190, height: 176)
-    private let rightCard = SceneCarouselCardView(width: 152, height: 144)
-    private let farRightCard = SceneCarouselCardView(width: 110, height: 130)
+    private let carouselViewport = NSView()
+    private let primaryCarouselLane = SceneCarouselLaneView()
+    private let secondaryCarouselLane = SceneCarouselLaneView()
     private let pageIndicator = ScenePageIndicatorView()
+    private let ambientGlow = SceneAmbientGlowView()
+    private var showingPrimaryCarouselLane = true
+    private var lastRenderedIndex: Int?
+    private var transitionInProgress = false
+    private var pendingRender: (names: [String], selectedIndex: Int)?
+    private var transitionGeneration = 0
+
+    private var activeCarouselLane: SceneCarouselLaneView {
+        showingPrimaryCarouselLane ? primaryCarouselLane : secondaryCarouselLane
+    }
+
+    private var inactiveCarouselLane: SceneCarouselLaneView {
+        showingPrimaryCarouselLane ? secondaryCarouselLane : primaryCarouselLane
+    }
 
     init(knobImage: NSImage?) {
         super.init(frame: .zero)
@@ -967,15 +1138,17 @@ private final class SceneSelectionView: NSView {
         glassPanel.blendingMode = .withinWindow
         glassPanel.state = .active
         glassPanel.wantsLayer = true
-        glassPanel.layer?.cornerRadius = 24
+        glassPanel.layer?.cornerRadius = 22
         glassPanel.layer?.masksToBounds = true
         glassPanel.layer?.borderWidth = 1.2
         glassPanel.layer?.borderColor = NSColor.white.withAlphaComponent(0.20).cgColor
         glassPanel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glassPanel)
 
+        glassPanel.addSubview(ambientGlow)
+
         let title = NSTextField(labelWithString: "选择剪贴板场景")
-        title.font = .systemFont(ofSize: 28, weight: .semibold)
+        title.font = .systemFont(ofSize: 24, weight: .semibold)
         title.textColor = .white
         title.alignment = .center
         title.translatesAutoresizingMaskIntoConstraints = false
@@ -984,7 +1157,7 @@ private final class SceneSelectionView: NSView {
         settingsButton.isBordered = false
         settingsButton.image = NSImage(systemSymbolName: "gearshape.fill", accessibilityDescription: "打开设置")
         settingsButton.contentTintColor = NSColor.white.withAlphaComponent(0.76)
-        settingsButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 19, weight: .regular)
+        settingsButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 18, weight: .regular)
         settingsButton.toolTip = "设置"
         settingsButton.translatesAutoresizingMaskIntoConstraints = false
         glassPanel.addSubview(settingsButton)
@@ -992,28 +1165,28 @@ private final class SceneSelectionView: NSView {
         closeButton.isBordered = false
         closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "关闭剪贴板窗口")
         closeButton.contentTintColor = NSColor.white.withAlphaComponent(0.82)
-        closeButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+        closeButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 20, weight: .regular)
         closeButton.toolTip = "隐藏窗口；可从菜单栏重新打开"
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         glassPanel.addSubview(closeButton)
 
-        let carousel = NSStackView(views: [farLeftCard, leftCard, selectedCard, rightCard, farRightCard])
-        carousel.orientation = .horizontal
-        carousel.alignment = .centerY
-        carousel.spacing = 12
-        carousel.translatesAutoresizingMaskIntoConstraints = false
-        glassPanel.addSubview(carousel)
+        carouselViewport.translatesAutoresizingMaskIntoConstraints = false
+        carouselViewport.wantsLayer = true
+        glassPanel.addSubview(carouselViewport)
+        carouselViewport.addSubview(primaryCarouselLane)
+        carouselViewport.addSubview(secondaryCarouselLane)
+        secondaryCarouselLane.isHidden = true
 
         pageIndicator.translatesAutoresizingMaskIntoConstraints = false
         glassPanel.addSubview(pageIndicator)
 
         let primaryHint = NSTextField(labelWithString: "转动旋钮切换 · 按下确认")
-        primaryHint.font = .systemFont(ofSize: 16, weight: .semibold)
+        primaryHint.font = .systemFont(ofSize: 14, weight: .semibold)
         primaryHint.textColor = NSColor.white.withAlphaComponent(0.90)
         primaryHint.alignment = .center
 
-        let secondaryHint = NSTextField(labelWithString: "停转 1.2 秒后自动选择")
-        secondaryHint.font = .systemFont(ofSize: 12, weight: .regular)
+        let secondaryHint = NSTextField(labelWithString: "停转 5 秒后自动选择")
+        secondaryHint.font = .systemFont(ofSize: 11, weight: .regular)
         secondaryHint.textColor = NSColor.white.withAlphaComponent(0.52)
         secondaryHint.alignment = .center
 
@@ -1029,29 +1202,39 @@ private final class SceneSelectionView: NSView {
             backdrop.trailingAnchor.constraint(equalTo: trailingAnchor),
             backdrop.topAnchor.constraint(equalTo: topAnchor),
             backdrop.bottomAnchor.constraint(equalTo: bottomAnchor),
-            glassPanel.leadingAnchor.constraint(equalTo: centerXAnchor, constant: -180),
-            glassPanel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -32),
-            glassPanel.topAnchor.constraint(equalTo: topAnchor, constant: 30),
-            glassPanel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -30),
-            title.topAnchor.constraint(equalTo: glassPanel.topAnchor, constant: 20),
+            glassPanel.leadingAnchor.constraint(equalTo: centerXAnchor, constant: -164),
+            glassPanel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -28),
+            glassPanel.topAnchor.constraint(equalTo: topAnchor, constant: 20),
+            glassPanel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -20),
+            title.topAnchor.constraint(equalTo: glassPanel.topAnchor, constant: 16),
             title.centerXAnchor.constraint(equalTo: glassPanel.centerXAnchor),
             settingsButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             settingsButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
-            settingsButton.widthAnchor.constraint(equalToConstant: 32),
-            settingsButton.heightAnchor.constraint(equalToConstant: 32),
-            closeButton.topAnchor.constraint(equalTo: glassPanel.topAnchor, constant: 18),
-            closeButton.trailingAnchor.constraint(equalTo: glassPanel.trailingAnchor, constant: -20),
-            closeButton.widthAnchor.constraint(equalToConstant: 32),
-            closeButton.heightAnchor.constraint(equalToConstant: 32),
-            carousel.centerXAnchor.constraint(equalTo: glassPanel.centerXAnchor),
-            carousel.centerYAnchor.constraint(equalTo: glassPanel.centerYAnchor),
-            pageIndicator.topAnchor.constraint(equalTo: selectedCard.bottomAnchor, constant: 10),
-            pageIndicator.centerXAnchor.constraint(equalTo: selectedCard.centerXAnchor),
-            pageIndicator.widthAnchor.constraint(equalToConstant: 150),
-            pageIndicator.heightAnchor.constraint(equalToConstant: 12),
-            hints.topAnchor.constraint(equalTo: pageIndicator.bottomAnchor, constant: 9),
-            hints.centerXAnchor.constraint(equalTo: selectedCard.centerXAnchor),
-            hints.bottomAnchor.constraint(lessThanOrEqualTo: glassPanel.bottomAnchor, constant: -14),
+            settingsButton.widthAnchor.constraint(equalToConstant: 30),
+            settingsButton.heightAnchor.constraint(equalToConstant: 30),
+            closeButton.topAnchor.constraint(equalTo: glassPanel.topAnchor, constant: 14),
+            closeButton.trailingAnchor.constraint(equalTo: glassPanel.trailingAnchor, constant: -16),
+            closeButton.widthAnchor.constraint(equalToConstant: 30),
+            closeButton.heightAnchor.constraint(equalToConstant: 30),
+            carouselViewport.leadingAnchor.constraint(equalTo: glassPanel.leadingAnchor),
+            carouselViewport.trailingAnchor.constraint(equalTo: glassPanel.trailingAnchor),
+            carouselViewport.centerYAnchor.constraint(equalTo: glassPanel.centerYAnchor, constant: -6),
+            carouselViewport.heightAnchor.constraint(equalToConstant: 152),
+            primaryCarouselLane.centerXAnchor.constraint(equalTo: carouselViewport.centerXAnchor),
+            primaryCarouselLane.centerYAnchor.constraint(equalTo: carouselViewport.centerYAnchor),
+            secondaryCarouselLane.centerXAnchor.constraint(equalTo: carouselViewport.centerXAnchor),
+            secondaryCarouselLane.centerYAnchor.constraint(equalTo: carouselViewport.centerYAnchor),
+            ambientGlow.centerXAnchor.constraint(equalTo: carouselViewport.centerXAnchor),
+            ambientGlow.centerYAnchor.constraint(equalTo: carouselViewport.centerYAnchor),
+            ambientGlow.widthAnchor.constraint(equalToConstant: 236),
+            ambientGlow.heightAnchor.constraint(equalToConstant: 172),
+            pageIndicator.topAnchor.constraint(equalTo: carouselViewport.bottomAnchor, constant: 8),
+            pageIndicator.centerXAnchor.constraint(equalTo: carouselViewport.centerXAnchor),
+            pageIndicator.widthAnchor.constraint(equalToConstant: 140),
+            pageIndicator.heightAnchor.constraint(equalToConstant: 10),
+            hints.topAnchor.constraint(equalTo: pageIndicator.bottomAnchor, constant: 7),
+            hints.centerXAnchor.constraint(equalTo: carouselViewport.centerXAnchor),
+            hints.bottomAnchor.constraint(lessThanOrEqualTo: glassPanel.bottomAnchor, constant: -10),
         ])
     }
 
@@ -1060,23 +1243,135 @@ private final class SceneSelectionView: NSView {
     func render(names: [String], selectedIndex: Int) {
         guard !names.isEmpty else { return }
         let index = max(0, min(selectedIndex, names.count - 1))
-        let previousIndex = (index - 1 + names.count) % names.count
-        let nextIndex = (index + 1) % names.count
-        let sceneName: (Int) -> String? = { offset in
-            guard names.count > abs(offset) else { return nil }
-            return names[(index + offset + names.count * 2) % names.count]
+        if transitionInProgress {
+            pendingRender = (names, index)
+            return
         }
 
-        farLeftCard.render(name: sceneName(-2), emphasized: false)
-        leftCard.render(name: names.count > 1 ? names[previousIndex] : nil, emphasized: false)
-        selectedCard.render(
-            name: names[index],
-            position: "\(index + 1) / \(maximumDirectSceneCount)",
-            emphasized: true
+        guard let previousIndex = lastRenderedIndex, previousIndex != index else {
+            activeCarouselLane.render(
+                names: names,
+                selectedIndex: index,
+                accentColor: sceneAccentColor(for: index)
+            )
+            renderSelectionChrome(names: names, index: index, animated: false)
+            lastRenderedIndex = index
+            return
+        }
+
+        beginCarouselTransition(
+            names: names,
+            from: previousIndex,
+            to: index
         )
-        rightCard.render(name: names.count > 1 ? names[nextIndex] : nil, emphasized: false)
-        farRightCard.render(name: sceneName(2), emphasized: false)
-        pageIndicator.render(activeIndex: index, availableCount: names.count)
+    }
+
+    private func renderSelectionChrome(names: [String], index: Int, animated: Bool) {
+        let accentColor = sceneAccentColor(for: index)
+        pageIndicator.render(
+            activeIndex: index,
+            availableCount: names.count,
+            accentColor: accentColor
+        )
+        ambientGlow.render(color: accentColor, animated: animated)
+    }
+
+    private func beginCarouselTransition(names: [String], from previousIndex: Int, to index: Int) {
+        guard names.count > 1 else {
+            activeCarouselLane.render(
+                names: names,
+                selectedIndex: index,
+                accentColor: sceneAccentColor(for: index)
+            )
+            renderSelectionChrome(names: names, index: index, animated: false)
+            lastRenderedIndex = index
+            return
+        }
+
+        let outgoing = activeCarouselLane
+        let incoming = inactiveCarouselLane
+        incoming.render(
+            names: names,
+            selectedIndex: index,
+            accentColor: sceneAccentColor(for: index)
+        )
+        carouselViewport.addSubview(incoming, positioned: .above, relativeTo: outgoing)
+        incoming.isHidden = false
+        renderSelectionChrome(names: names, index: index, animated: true)
+
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            outgoing.isHidden = true
+            incoming.isHidden = false
+            showingPrimaryCarouselLane = incoming === primaryCarouselLane
+            lastRenderedIndex = index
+            return
+        }
+
+        transitionInProgress = true
+        transitionGeneration &+= 1
+        let generation = transitionGeneration
+        let count = names.count
+        let forwardDistance = (index - previousIndex + count) % count
+        let backwardDistance = (previousIndex - index + count) % count
+        let direction: CGFloat = forwardDistance <= backwardDistance ? 1 : -1
+        let travel: CGFloat = 174
+        let duration: CFTimeInterval = 0.58
+        let timing = CAMediaTimingFunction(controlPoints: 0.22, 0.61, 0.36, 1.0)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        incoming.layer?.opacity = 1
+        outgoing.layer?.opacity = 0
+        CATransaction.commit()
+
+        let incomingTranslation = CABasicAnimation(keyPath: "transform.translation.x")
+        incomingTranslation.fromValue = direction * travel
+        incomingTranslation.toValue = 0
+        incomingTranslation.duration = duration
+        incomingTranslation.timingFunction = timing
+
+        let outgoingTranslation = CABasicAnimation(keyPath: "transform.translation.x")
+        outgoingTranslation.fromValue = 0
+        outgoingTranslation.toValue = -direction * travel
+        outgoingTranslation.duration = duration
+        outgoingTranslation.timingFunction = timing
+
+        let incomingFade = CABasicAnimation(keyPath: "opacity")
+        incomingFade.fromValue = 0.26
+        incomingFade.toValue = 1
+        incomingFade.duration = duration
+        incomingFade.timingFunction = timing
+
+        let outgoingFade = CABasicAnimation(keyPath: "opacity")
+        outgoingFade.fromValue = 1
+        outgoingFade.toValue = 0
+        outgoingFade.duration = duration
+        outgoingFade.timingFunction = timing
+
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self, weak incoming, weak outgoing] in
+            DispatchQueue.main.async {
+                guard let self, let incoming, let outgoing,
+                      self.transitionGeneration == generation else { return }
+                incoming.layer?.removeAllAnimations()
+                outgoing.layer?.removeAllAnimations()
+                incoming.layer?.opacity = 1
+                outgoing.layer?.opacity = 1
+                outgoing.isHidden = true
+                self.showingPrimaryCarouselLane = incoming === self.primaryCarouselLane
+                self.lastRenderedIndex = index
+                self.transitionInProgress = false
+
+                guard let pending = self.pendingRender else { return }
+                self.pendingRender = nil
+                self.render(names: pending.names, selectedIndex: pending.selectedIndex)
+            }
+        }
+        incoming.layer?.add(incomingTranslation, forKey: "scene-incoming-slide")
+        incoming.layer?.add(incomingFade, forKey: "scene-incoming-fade")
+        outgoing.layer?.add(outgoingTranslation, forKey: "scene-outgoing-slide")
+        outgoing.layer?.add(outgoingFade, forKey: "scene-outgoing-fade")
+        CATransaction.commit()
     }
 }
 
@@ -1086,27 +1381,39 @@ private final class PassivePanel: NSPanel {
 }
 
 private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
+    private static let preferredPanelSize = NSSize(width: 860, height: 360)
+    private static let previousPreferredPanelSize = NSSize(width: 980, height: 420)
+    private static let minimumPanelSize = NSSize(width: 780, height: 330)
+    private static let panelSizeProfileVersion = 2
     private let panel: PassivePanel
     private let statusItem: NSStatusItem
     private let exitNotice = NSVisualEffectView()
+    private let exitNoticeTitle = NSTextField(labelWithString: "已退出剪贴板模式")
+    private let exitNoticeDetail = NSTextField(labelWithString: "槽位已清空")
     private let dial = ModeDialView()
     private let mainStack = NSStackView()
+    private let closeButton = NSButton()
     private let modeTitleLabel = NSTextField(labelWithString: "剪贴板模式未开启")
     private let modeHintLabel = NSTextField(labelWithString: "长按 S7 三秒进入 · 点击设置管理固定场景")
     private let sceneSelectionView = SceneSelectionView(knobImage: ClipboardOverlayController.loadKnobImage())
     private let frameAutosaveName = "EasyInputClipboardOverlay"
-    private var frameBeforeSceneSelection: NSRect?
+    private let panelSizeProfileVersionKey = "EasyInputClipboardPanelSizeProfileVersion"
     private var sceneSelectionPresented = false
+    private var sceneSelectionTransitionGeneration = 0
     private var rows: [String: SlotRowView] = [:]
     private var exitHideWorkItem: DispatchWorkItem?
     var onManageScenes: (() -> Void)?
     var onShowStatus: (() -> Void)?
     var onOpenLoginItems: (() -> Void)?
     var onQuit: (() -> Void)?
+    var onCloseRequested: (() -> Void)?
 
     override init() {
         panel = PassivePanel(
-            contentRect: NSRect(x: 0, y: 0, width: 780, height: 340),
+            contentRect: NSRect(
+                origin: .zero,
+                size: ClipboardOverlayController.preferredPanelSize
+            ),
             styleMask: [.borderless, .nonactivatingPanel, .resizable],
             backing: .buffered,
             defer: false
@@ -1121,15 +1428,17 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = false
         panel.isMovableByWindowBackground = true
-        panel.minSize = NSSize(width: 640, height: 300)
-        panel.contentMinSize = NSSize(width: 640, height: 300)
+        panel.minSize = ClipboardOverlayController.minimumPanelSize
+        panel.contentMinSize = ClipboardOverlayController.minimumPanelSize
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         let savedFrameKey = "NSWindow Frame \(frameAutosaveName)"
         let hasSavedFrame = UserDefaults.standard.string(forKey: savedFrameKey) != nil
         panel.setFrameAutosaveName(frameAutosaveName)
-        panel.setContentSize(NSSize(width: 780, height: 340))
+        panel.setContentSize(ClipboardOverlayController.preferredPanelSize)
         if hasSavedFrame { _ = panel.setFrameUsingName(frameAutosaveName) }
+        let upgradedLegacyFrame = normalizeSavedPanelSizeIfNeeded()
         keepPanelFullyVisible()
+        if upgradedLegacyFrame { panel.saveFrame(usingName: frameAutosaveName) }
         panel.delegate = self
 
         statusItem.button?.image = NSImage(systemSymbolName: "list.clipboard", accessibilityDescription: "EasyInput 剪贴板")
@@ -1192,7 +1501,6 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         settingsButton.translatesAutoresizingMaskIntoConstraints = false
         settingsButton.widthAnchor.constraint(equalToConstant: 24).isActive = true
         settingsButton.heightAnchor.constraint(equalToConstant: 24).isActive = true
-        let closeButton = NSButton()
         closeButton.isBordered = false
         closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "关闭剪贴板窗口")
         closeButton.contentTintColor = .secondaryLabelColor
@@ -1213,6 +1521,7 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         mainStack.spacing = 14
         mainStack.alignment = .leading
         mainStack.translatesAutoresizingMaskIntoConstraints = false
+        mainStack.wantsLayer = true
         mainStack.addArrangedSubview(header)
         header.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
 
@@ -1244,9 +1553,12 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         board.orientation = .horizontal
         board.spacing = 16
         board.alignment = .centerY
+        board.distribution = .fill
         board.translatesAutoresizingMaskIntoConstraints = false
         mainStack.addArrangedSubview(board)
         board.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
+        dial.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        dial.setContentCompressionResistancePriority(.required, for: .horizontal)
         keyGrid.setContentHuggingPriority(.defaultLow, for: .horizontal)
         keyGrid.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         keyGrid.setContentHuggingPriority(.defaultLow, for: .vertical)
@@ -1264,6 +1576,8 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         ])
 
         sceneSelectionView.isHidden = true
+        sceneSelectionView.alphaValue = 0
+        sceneSelectionView.wantsLayer = true
         sceneSelectionView.settingsButton.target = self
         sceneSelectionView.settingsButton.action = #selector(openSettingsFromButton)
         sceneSelectionView.closeButton.target = self
@@ -1285,15 +1599,13 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         exitNotice.translatesAutoresizingMaskIntoConstraints = false
         exitNotice.isHidden = true
 
-        let exitTitle = NSTextField(labelWithString: "已退出剪贴板模式")
-        exitTitle.font = .systemFont(ofSize: 18, weight: .semibold)
-        exitTitle.textColor = .labelColor
-        exitTitle.alignment = .center
-        let exitDetail = NSTextField(labelWithString: "槽位已清空")
-        exitDetail.font = .systemFont(ofSize: 12, weight: .regular)
-        exitDetail.textColor = .secondaryLabelColor
-        exitDetail.alignment = .center
-        let exitStack = NSStackView(views: [exitTitle, exitDetail])
+        exitNoticeTitle.font = .systemFont(ofSize: 18, weight: .semibold)
+        exitNoticeTitle.textColor = .labelColor
+        exitNoticeTitle.alignment = .center
+        exitNoticeDetail.font = .systemFont(ofSize: 12, weight: .regular)
+        exitNoticeDetail.textColor = .secondaryLabelColor
+        exitNoticeDetail.alignment = .center
+        let exitStack = NSStackView(views: [exitNoticeTitle, exitNoticeDetail])
         exitStack.orientation = .vertical
         exitStack.alignment = .centerX
         exitStack.spacing = 6
@@ -1314,11 +1626,11 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
     }
 
     func windowDidMove(_ notification: Notification) {
-        if !sceneSelectionPresented { panel.saveFrame(usingName: frameAutosaveName) }
+        panel.saveFrame(usingName: frameAutosaveName)
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
-        if !sceneSelectionPresented { panel.saveFrame(usingName: frameAutosaveName) }
+        panel.saveFrame(usingName: frameAutosaveName)
     }
 
     func show() {
@@ -1338,6 +1650,8 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
     func showExitReminderThenHide() {
         exitHideWorkItem?.cancel()
         setSceneSelectionPresented(false)
+        exitNoticeTitle.stringValue = "已退出剪贴板模式"
+        exitNoticeDetail.stringValue = "键盘已恢复原有功能 · 槽位已清空"
         exitNotice.isHidden = false
         panel.orderFrontRegardless()
         emit(["state": "overlay_exit_reminder_shown", "durationMilliseconds": 1_200])
@@ -1351,6 +1665,26 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         }
         exitHideWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1_200), execute: workItem)
+    }
+
+    func showHardwareExitPending() {
+        exitHideWorkItem?.cancel()
+        exitHideWorkItem = nil
+        setSceneSelectionPresented(false)
+        exitNoticeTitle.stringValue = "正在退出剪贴板模式"
+        exitNoticeDetail.stringValue = "正在等待键盘确认…"
+        exitNotice.isHidden = false
+        panel.orderFrontRegardless()
+    }
+
+    func showHardwareExitFailure() {
+        exitHideWorkItem?.cancel()
+        exitHideWorkItem = nil
+        setSceneSelectionPresented(false)
+        exitNoticeTitle.stringValue = "键盘未确认退出"
+        exitNoticeDetail.stringValue = "请长按 S7 三秒退出后重试"
+        exitNotice.isHidden = false
+        panel.orderFrontRegardless()
     }
 
     func render(slot: String, snapshot: PasteboardSnapshot?) {
@@ -1368,13 +1702,15 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
     func renderScene(names: [String], selectedIndex: Int, isSelecting: Bool) {
         let safeIndex = names.indices.contains(selectedIndex) ? selectedIndex : 0
         let name = names.indices.contains(safeIndex) ? names[safeIndex] : "默认临时"
-        dial.renderScene(name: name, isSelecting: isSelecting)
-        setSceneSelectionPresented(isSelecting)
-        mainStack.isHidden = isSelecting
-        sceneSelectionView.isHidden = !isSelecting
+        dial.renderScene(
+            name: name,
+            isSelecting: isSelecting,
+            accentColor: sceneAccentColor(for: safeIndex)
+        )
         if isSelecting {
             sceneSelectionView.render(names: names, selectedIndex: safeIndex)
         }
+        setSceneSelectionPresented(isSelecting)
     }
 
     func clear() {
@@ -1386,14 +1722,18 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         modeHintLabel.stringValue = enabled
             ? "拖动边缘调整大小 · 长按 S7 三秒退出"
             : "长按 S7 三秒进入 · 点击设置管理固定场景"
+        let closeTip = enabled ? "退出剪贴板模式" : "隐藏窗口；可从菜单栏重新打开"
+        closeButton.toolTip = closeTip
+        sceneSelectionView.closeButton.toolTip = closeTip
     }
 
     @objc private func hideFromCloseButton() {
-        exitHideWorkItem?.cancel()
-        exitHideWorkItem = nil
-        exitNotice.isHidden = true
-        panel.orderOut(nil)
-        emit(["state": "overlay_hidden", "reason": "close_button"])
+        guard let onCloseRequested else {
+            hide()
+            emit(["state": "overlay_hidden", "reason": "close_button"])
+            return
+        }
+        onCloseRequested()
     }
 
     @objc private func reopenFromStatusItem() {
@@ -1442,6 +1782,46 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
         panel.setFrame(frame, display: false)
     }
 
+    @discardableResult
+    private func normalizeSavedPanelSizeIfNeeded() -> Bool {
+        var frame = panel.frame
+        let minimum = ClipboardOverlayController.minimumPanelSize
+        let defaults = UserDefaults.standard
+        let needsProfileMigration = defaults.integer(forKey: panelSizeProfileVersionKey)
+            < ClipboardOverlayController.panelSizeProfileVersion
+        let previous = ClipboardOverlayController.previousPreferredPanelSize
+        let isPreviousDefault = abs(frame.width - previous.width) < 1
+            && abs(frame.height - previous.height) < 1
+        let isBelowMinimum = frame.width < minimum.width || frame.height < minimum.height
+
+        defer {
+            if needsProfileMigration {
+                defaults.set(
+                    ClipboardOverlayController.panelSizeProfileVersion,
+                    forKey: panelSizeProfileVersionKey
+                )
+            }
+        }
+
+        if needsProfileMigration && isPreviousDefault {
+            frame.size = ClipboardOverlayController.preferredPanelSize
+            panel.setFrame(frame, display: false)
+            return true
+        }
+
+        guard isBelowMinimum else { return false }
+
+        let oldMaxX = frame.maxX
+        let oldMaxY = frame.maxY
+        let preferred = ClipboardOverlayController.preferredPanelSize
+        frame.size.width = max(frame.width, preferred.width)
+        frame.size.height = max(frame.height, preferred.height)
+        frame.origin.x = oldMaxX - frame.width
+        frame.origin.y = oldMaxY - frame.height
+        panel.setFrame(frame, display: false)
+        return true
+    }
+
     private static func loadKnobImage() -> NSImage? {
         if let bundled = Bundle.main.url(forResource: "knob-background-v2", withExtension: "png"),
            let image = NSImage(contentsOf: bundled) {
@@ -1458,35 +1838,43 @@ private final class ClipboardOverlayController: NSObject, NSWindowDelegate {
     private func setSceneSelectionPresented(_ presented: Bool) {
         guard presented != sceneSelectionPresented else { return }
         sceneSelectionPresented = presented
-        if presented {
-            frameBeforeSceneSelection = panel.frame
-            let current = panel.frame
-            let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first
-            let available = screen?.visibleFrame ?? current
-            let targetSize = NSSize(
-                width: min(max(current.width, 980), available.width - 24),
-                height: min(max(current.height, 420), available.height - 24)
-            )
-            panel.minSize = NSSize(width: min(900, targetSize.width), height: min(390, targetSize.height))
-            panel.contentMinSize = panel.minSize
-            var target = NSRect(
-                x: current.maxX - targetSize.width,
-                y: current.maxY - targetSize.height,
-                width: targetSize.width,
-                height: targetSize.height
-            )
-            let insetVisible = available.insetBy(dx: 12, dy: 12)
-            target.origin.x = min(max(target.origin.x, insetVisible.minX), insetVisible.maxX - target.width)
-            target.origin.y = min(max(target.origin.y, insetVisible.minY), insetVisible.maxY - target.height)
-            panel.setFrame(target, display: true)
-        } else {
-            panel.minSize = NSSize(width: 640, height: 300)
-            panel.contentMinSize = NSSize(width: 640, height: 300)
-            if let standardFrame = frameBeforeSceneSelection {
-                panel.setFrame(standardFrame, display: true)
-                keepPanelFullyVisible()
-                frameBeforeSceneSelection = nil
-            }
+        sceneSelectionTransitionGeneration &+= 1
+        let transitionGeneration = sceneSelectionTransitionGeneration
+        let incoming: NSView = presented ? sceneSelectionView : mainStack
+        let outgoing: NSView = presented ? mainStack : sceneSelectionView
+
+        incoming.layer?.removeAllAnimations()
+        outgoing.layer?.removeAllAnimations()
+        incoming.isHidden = false
+
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            incoming.alphaValue = 1
+            outgoing.alphaValue = 1
+            outgoing.isHidden = true
+            return
+        }
+
+        incoming.alphaValue = 0
+        outgoing.alphaValue = 1
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = presented ? 0.975 : 1.015
+        scale.toValue = 1
+        scale.duration = 0.25
+        scale.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        incoming.layer?.add(scale, forKey: "content-scale")
+
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.25
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            incoming.animator().alphaValue = 1
+            outgoing.animator().alphaValue = 0
+        } completionHandler: { [weak self, weak incoming, weak outgoing] in
+            guard let self, let incoming, let outgoing,
+                  self.sceneSelectionPresented == presented,
+                  self.sceneSelectionTransitionGeneration == transitionGeneration else { return }
+            incoming.alphaValue = 1
+            outgoing.alphaValue = 1
+            outgoing.isHidden = true
         }
     }
 }
@@ -1529,6 +1917,7 @@ private final class EasyInputHIDReceiver {
     private let rawDiagnostics: Bool
     private let onEvent: (FirmwareClipboardEvent) -> Void
     private let onDisconnect: () -> Void
+    private var lastEventDevice: IOHIDDevice?
 
     init(
         rawDiagnostics: Bool = false,
@@ -1550,12 +1939,13 @@ private final class EasyInputHIDReceiver {
         let context = Unmanaged.passUnretained(self).toOpaque()
         IOHIDManagerRegisterInputReportCallback(
             manager,
-            { context, result, _, _, reportID, report, reportLength in
-                guard let context else { return }
+            { context, result, sender, _, reportID, report, reportLength in
+                guard let context, let sender else { return }
                 let receiver = Unmanaged<EasyInputHIDReceiver>
                     .fromOpaque(context).takeUnretainedValue()
                 receiver.receive(
                     result: result,
+                    device: unsafeBitCast(sender, to: IOHIDDevice.self),
                     reportID: reportID,
                     report: report,
                     reportLength: reportLength
@@ -1569,6 +1959,7 @@ private final class EasyInputHIDReceiver {
                 guard let context else { return }
                 let receiver = Unmanaged<EasyInputHIDReceiver>
                     .fromOpaque(context).takeUnretainedValue()
+                receiver.lastEventDevice = nil
                 receiver.onDisconnect()
             },
             context
@@ -1588,6 +1979,7 @@ private final class EasyInputHIDReceiver {
 
     private func receive(
         result: IOReturn,
+        device: IOHIDDevice,
         reportID: UInt32,
         report: UnsafeMutablePointer<UInt8>,
         reportLength: CFIndex
@@ -1606,7 +1998,23 @@ private final class EasyInputHIDReceiver {
             reportID: reportID,
             bytes: bytes
         ) else { return }
+        lastEventDevice = device
         onEvent(event)
+    }
+
+    func requestClipboardModeExit(requestID: UInt32) -> IOReturn? {
+        guard let device = lastEventDevice else { return nil }
+        let report = makeClipboardModeExitReport(requestID: requestID)
+        return report.withUnsafeBufferPointer { buffer in
+            guard let baseAddress = buffer.baseAddress else { return kIOReturnBadArgument }
+            return IOHIDDeviceSetReport(
+                device,
+                kIOHIDReportTypeFeature,
+                clipboardControlFeatureReportID,
+                baseAddress,
+                buffer.count
+            )
+        }
     }
 
     deinit {
@@ -1646,6 +2054,11 @@ private final class ClipboardController {
     private var sceneSelectionActive = false
     private var sceneSelectionIndex = 0
     private var sceneSelectionWorkItem: DispatchWorkItem?
+    private var sceneRotationUnlockWorkItem: DispatchWorkItem?
+    private var sceneRotationBurstDirection = 0
+    private var pendingHardwareExitRequestID: UInt32?
+    private var hardwareExitConfirmationWorkItem: DispatchWorkItem?
+    private var nextHardwareExitRequestID: UInt32 = 0
     private var modeEnabled = false
     private var lastFirmwareSequence: UInt32?
     private var s7IsDown = false
@@ -1668,6 +2081,7 @@ private final class ClipboardController {
         overlay.onShowStatus = { [weak self] in self?.showPermissionAndConnectionStatus() }
         overlay.onOpenLoginItems = { [weak self] in self?.openLoginItemsSettings() }
         overlay.onQuit = { [weak self] in self?.confirmQuitApplication() }
+        overlay.onCloseRequested = { [weak self] in self?.handleOverlayCloseRequest() }
     }
 
     func start(discoverOnly: Bool = false) -> Bool {
@@ -1743,6 +2157,9 @@ private final class ClipboardController {
     private func resetSceneSelection() {
         sceneSelectionWorkItem?.cancel()
         sceneSelectionWorkItem = nil
+        sceneRotationUnlockWorkItem?.cancel()
+        sceneRotationUnlockWorkItem = nil
+        sceneRotationBurstDirection = 0
         sceneSelectionActive = false
         sceneSelectionIndex = 0
     }
@@ -1783,17 +2200,44 @@ private final class ClipboardController {
         }
         let choices = sceneChoices
         guard choices.count > 1, delta != 0 else { return }
+        scheduleSceneAutoConfirm()
+        guard let direction = consumeSceneRotationStep(
+            delta: delta,
+            burstDirection: &sceneRotationBurstDirection
+        ) else {
+            scheduleSceneRotationUnlock()
+            emit([
+                "state": "scene_rotation_coalesced",
+                "direction": delta > 0 ? 1 : -1,
+                "quietMilliseconds": sceneRotationQuietMilliseconds,
+            ])
+            return
+        }
+        scheduleSceneRotationUnlock()
         let count = choices.count
-        sceneSelectionIndex = (sceneSelectionIndex + (delta % count) + count) % count
+        sceneSelectionIndex = (sceneSelectionIndex + direction + count) % count
         let choice = choices[sceneSelectionIndex]
         renderSceneChoice(choice, isSelecting: true)
-        scheduleSceneAutoConfirm()
         emit([
             "state": "scene_selection_previewed",
             "sceneId": choice.id,
             "sceneName": choice.name,
-            "delta": delta,
+            "step": direction,
+            "rawDelta": delta,
         ])
+    }
+
+    private func scheduleSceneRotationUnlock() {
+        sceneRotationUnlockWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.sceneRotationBurstDirection = 0
+            self?.sceneRotationUnlockWorkItem = nil
+        }
+        sceneRotationUnlockWorkItem = workItem
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + .milliseconds(sceneRotationQuietMilliseconds),
+            execute: workItem
+        )
     }
 
     private func commitSceneSelection(reason: String) {
@@ -2000,6 +2444,16 @@ private final class ClipboardController {
                 emit(["state": "firmware_event_ignored", "reason": "invalid_mode_value"])
                 return
             }
+            if event.value == 0, let requestID = pendingHardwareExitRequestID {
+                hardwareExitConfirmationWorkItem?.cancel()
+                hardwareExitConfirmationWorkItem = nil
+                pendingHardwareExitRequestID = nil
+                emit([
+                    "state": "hardware_mode_exit_confirmed",
+                    "requestId": requestID,
+                    "sequence": event.sequence,
+                ])
+            }
             setMode(enabled: event.value == 1, sequence: event.sequence)
         case 0x02:
             let slot = "S\(event.value)"
@@ -2032,6 +2486,11 @@ private final class ClipboardController {
     ) {
         let wasEnabled = modeEnabled
         modeEnabled = enabled
+        if !enabled {
+            hardwareExitConfirmationWorkItem?.cancel()
+            hardwareExitConfirmationWorkItem = nil
+            pendingHardwareExitRequestID = nil
+        }
         overlay.renderModeState(enabled: enabled)
         if enabled {
             resetSceneSelection()
@@ -2053,6 +2512,71 @@ private final class ClipboardController {
         var status: [String: Any] = ["state": "mode_changed", "enabled": enabled]
         if let sequence { status["sequence"] = sequence }
         emit(status)
+    }
+
+    private func handleOverlayCloseRequest() {
+        guard modeEnabled else {
+            overlay.hide()
+            emit(["state": "overlay_hidden", "reason": "close_button"])
+            return
+        }
+        guard pendingHardwareExitRequestID == nil else {
+            emit(["state": "hardware_mode_exit_ignored", "reason": "request_pending"])
+            return
+        }
+
+        guard let hidReceiver else {
+            setMode(enabled: false)
+            emit(["state": "hardware_mode_exit_skipped", "reason": "host_only_mode"])
+            return
+        }
+
+        nextHardwareExitRequestID &+= 1
+        if nextHardwareExitRequestID == 0 { nextHardwareExitRequestID = 1 }
+        let requestID = nextHardwareExitRequestID
+        // Arm acknowledgement matching before the report is sent. Although HID
+        // callbacks are normally asynchronous, this avoids losing a very fast
+        // mode-off acknowledgement on a responsive device.
+        pendingHardwareExitRequestID = requestID
+        overlay.showHardwareExitPending()
+
+        guard let result = hidReceiver.requestClipboardModeExit(requestID: requestID) else {
+            pendingHardwareExitRequestID = nil
+            overlay.showHardwareExitFailure()
+            emit(["state": "hardware_mode_exit_failed", "reason": "no_active_device"])
+            return
+        }
+        guard result == kIOReturnSuccess else {
+            pendingHardwareExitRequestID = nil
+            overlay.showHardwareExitFailure()
+            emit([
+                "state": "hardware_mode_exit_failed",
+                "reason": "set_report_failed",
+                "code": result,
+            ])
+            return
+        }
+
+        // A device may acknowledge during SetReport itself. In that case the
+        // callback has already completed the exit, so no timeout is needed.
+        guard pendingHardwareExitRequestID == requestID else { return }
+        emit(["state": "hardware_mode_exit_requested", "requestId": requestID])
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self, self.pendingHardwareExitRequestID == requestID else { return }
+            self.pendingHardwareExitRequestID = nil
+            self.hardwareExitConfirmationWorkItem = nil
+            self.overlay.showHardwareExitFailure()
+            emit([
+                "state": "hardware_mode_exit_failed",
+                "reason": "confirmation_timeout",
+                "requestId": requestID,
+            ])
+        }
+        hardwareExitConfirmationWorkItem = workItem
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + .milliseconds(hardwareExitConfirmationMilliseconds),
+            execute: workItem
+        )
     }
 
     private func handleDeviceDisconnect() {
@@ -2304,6 +2828,30 @@ private func runSelfTest() {
     precondition(macOSEvent?.value == 8)
     precondition(macOSEvent?.sequence == 0x78563412)
 
+    let exitReport = makeClipboardModeExitReport(requestID: 0x78563412)
+    precondition(exitReport.count == 63)
+    precondition(Array(exitReport.prefix(5)) == [0x45, 0x49, 0x43, 0x01, 0x01])
+    precondition(Array(exitReport[5...8]) == [0x12, 0x34, 0x56, 0x78])
+
+    var rotationBurstDirection = 0
+    precondition(consumeSceneRotationStep(
+        delta: 1,
+        burstDirection: &rotationBurstDirection
+    ) == 1)
+    precondition(consumeSceneRotationStep(
+        delta: 1,
+        burstDirection: &rotationBurstDirection
+    ) == nil)
+    precondition(consumeSceneRotationStep(
+        delta: -1,
+        burstDirection: &rotationBurstDirection
+    ) == -1)
+    rotationBurstDirection = 0
+    precondition(consumeSceneRotationStep(
+        delta: -4,
+        burstDirection: &rotationBurstDirection
+    ) == -1)
+
     emit([
         "state": "self_test_passed",
         "slotCount": slotNames.count,
@@ -2312,6 +2860,9 @@ private func runSelfTest() {
         "holdMilliseconds": 3_000,
         "protocolReportId": 0x11,
         "protocolCommandKind": 0x06,
+        "hostControlReportId": clipboardControlFeatureReportID,
+        "hostControlCommandKind": 0x01,
+        "rotationGateMilliseconds": sceneRotationQuietMilliseconds,
     ])
 }
 
