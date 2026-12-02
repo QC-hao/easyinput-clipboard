@@ -1,0 +1,17 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/EasyInput.Clipboard.App/EasyInput.Clipboard.App.csproj" />
+    <Project Path="src/EasyInput.Clipboard.Core/EasyInput.Clipboard.Core.csproj" />
+    <Project Path="src/EasyInput.Clipboard.Windows/EasyInput.Clipboard.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/EasyInput.Clipboard.Core.Tests/EasyInput.Clipboard.Core.Tests.csproj" />
+    <Project Path="tests/EasyInput.Clipboard.Policy.Tests/EasyInput.Clipboard.Policy.Tests.csproj" />
+    <Project Path="tests/EasyInput.Clipboard.Storage.Tests/EasyInput.Clipboard.Storage.Tests.csproj" />
+    <Project Path="tests/EasyInput.Clipboard.Windows.Tests/EasyInput.Clipboard.Windows.Tests.csproj" />
+    <Project Path="tests/EasyInput.PackageAudit.Tests/EasyInput.PackageAudit.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/EasyInput.PackageAudit/EasyInput.PackageAudit.csproj" />
+  </Folder>
+</Solution>
