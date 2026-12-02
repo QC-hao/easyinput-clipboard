@@ -16,7 +16,7 @@ jobs:
           global-json-file: windows/global.json
       - name: Build, run native automated tests, audit and package
         shell: pwsh
-        run: ./windows/scripts/Build.ps1 -OutputDir "${{ runner.temp }}/EasyInputClipboard-${{ github.run_id }}-${{ github.run_attempt }}"
+        run: ./windows/scripts/Build.ps1 -VerifyInstall -OutputDir "${{ runner.temp }}/EasyInputClipboard-${{ github.run_id }}-${{ github.run_attempt }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: EasyInputClipboard-0.4.0-win-x64-test

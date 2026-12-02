@@ -1,4 +1,4 @@
-param([string]$OutputDir,[switch]$PortableOnly)
+param([string]$OutputDir,[switch]$PortableOnly,[switch]$VerifyInstall)
 $ErrorActionPreference='Stop'
 if (!$IsWindows) { throw 'Build.ps1 must run in PowerShell 7 on Windows; Mac cross-publish is not installer acceptance.' }
 $windowsRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -41,10 +41,14 @@ try {
     & $iscc "/DPublishDir=$publish" "/DOutputDir=$OutputDir" (Join-Path $windowsRoot 'installer/Setup.iss')
     if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $OutputDir 'EasyInputClipboard-0.4.0-win-x64-Setup.exe'))) { throw 'Installer compilation failed.' }
   }
+  if ($VerifyInstall) {
+    if ($PortableOnly) { throw 'Installer verification requires a Setup.exe build.' }
+    & (Join-Path $PSScriptRoot 'Test-Installer.ps1') -SetupPath (Join-Path $OutputDir 'EasyInputClipboard-0.4.0-win-x64-Setup.exe') -WorkDir (Join-Path $buildRoot 'smoke') -EvidencePath (Join-Path $OutputDir 'installer-smoke-evidence.json')
+  }
   Copy-Item (Join-Path $windowsRoot 'README.md') (Join-Path $OutputDir '安装与使用说明.md')
   Copy-Item (Join-Path $windowsRoot 'ACCEPTANCE.md') (Join-Path $OutputDir '验收记录模板.md')
   Get-ChildItem $OutputDir -File | Where-Object { $_.Extension -in @('.exe','.zip') } | Sort-Object Name | ForEach-Object { $h=(Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); "$h  $($_.Name)" } | Set-Content (Join-Path $OutputDir 'SHA256SUMS.txt') -Encoding utf8
-  [ordered]@{schema=1;builtAtUtc=[DateTime]::UtcNow.ToString('o');runtime='win-x64';version='0.4.0';nativeAutomatedTests='Pass';installerGenerated=(!$PortableOnly);interactiveWindows='NotRun';physicalHid='NotRun';signed=$false} | ConvertTo-Json | Set-Content (Join-Path $OutputDir 'build-evidence.json') -Encoding utf8
+  [ordered]@{schema=1;builtAtUtc=[DateTime]::UtcNow.ToString('o');runtime='win-x64';version='0.4.0';nativeAutomatedTests='Pass';installerGenerated=(!$PortableOnly);installerSmoke=$(if($VerifyInstall){'Pass'}else{'NotRun'});interactiveWindows='NotRun';physicalHid='NotRun';signed=$false} | ConvertTo-Json | Set-Content (Join-Path $OutputDir 'build-evidence.json') -Encoding utf8
   Write-Host "Build artifacts: $OutputDir. This is not interactive or physical-device acceptance."
 } catch { $_ | Out-String | Set-Content (Join-Path $OutputDir 'BUILD-FAILED.txt'); throw }
 finally { Pop-Location; if(Test-Path $buildRoot){Remove-Item $buildRoot -Recurse -Force} }

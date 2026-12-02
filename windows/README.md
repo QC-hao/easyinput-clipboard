@@ -67,3 +67,5 @@ dotnet run --project windows/tests/EasyInput.Clipboard.Windows.Tests -- --intera
 ```
 
 覆盖不同输入元素、独立进程密码框、实际 Ctrl+C/粘贴、慢速多格式读取、后台提前读取、新复制优先、Unicode/RTF/HTML 与 DIB/DIBV5 往返、目标进程退出。当前 Mac 只能编译此入口，尚未执行，不能视作系统用例通过。管理员目标、PID重用、DPI、多屏、真实USB与安装升级另做手工验收。
+
+CI 另外使用 `-VerifyInstall`，在临时目录静默安装、自检、同版本重装、卸载，并验证用户资料目录中的公开测试标记保留；证据写入 `installer-smoke-evidence.json`。这不是无运行时干净系统、跨版本升级、交互界面或真实硬件验收。本机开发默认不启用该选项，避免构建时意外安装软件。
