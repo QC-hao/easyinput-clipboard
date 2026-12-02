@@ -54,5 +54,5 @@ chinesesimp.UninstallAppRunningError=EasyInput 正在运行。请先保存临时
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
-    MsgBox('程序已卸载。用户设置、身份库和图片仍保留在 %LOCALAPPDATA%\EasyInputClipboard。需要删除时请先自行备份。', mbInformation, MB_OK);
+    SuppressibleMsgBox('程序已卸载。用户设置、身份库和图片仍保留在 %LOCALAPPDATA%\EasyInputClipboard。需要删除时请先自行备份。', mbInformation, MB_OK, IDOK);
 end;
