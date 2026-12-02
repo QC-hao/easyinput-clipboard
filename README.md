@@ -1,5 +1,7 @@
 # EasyInput Clipboard
 
+Windows 11 Intel/AMD 完整版新增于 `windows/`，与下述 macOS 版本并列维护。安装/使用/构建见 [Windows 说明](windows/README.md)，验证边界见 [分层验收](windows/ACCEPTANCE.md)。当前 Windows 原生与安装器验收仍待执行。
+
 EasyInput Clipboard 是一个面向 macOS 的剪贴板辅助程序：进入剪贴板模式后，S1～S8 对应八个临时槽位。第一次按某个键会保存当前选中的内容，第二次按同一个键会粘贴并自动清空该槽位。
 
 它支持文字、图片、文件和其他系统剪贴板格式，并提供一个可拖动、可调整大小、保持置顶的提示窗口。窗口只显示摘要，不把剪贴板内容写入磁盘。

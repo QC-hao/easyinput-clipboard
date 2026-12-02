@@ -5,3 +5,8 @@ native/bin/
 dist/
 *.log
 state.json
+
+.tools/
+windows/**/bin/
+windows/**/obj/
+windows/artifacts/
