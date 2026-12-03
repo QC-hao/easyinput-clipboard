@@ -36,7 +36,8 @@ public sealed class PasteDestination : IProcessDestination
     {
         try
         {
-            if (GetForegroundWindow() != window || FocusWindow() != focus || Started(ProcessId) != started || Started(focusPid) != focusStarted || IsElevated(ProcessId)) return false;
+            GetWindowThreadProcessId(window,out var liveRootPid);GetWindowThreadProcessId(focus,out var liveFocusPid);
+            if (liveRootPid!=ProcessId||liveFocusPid!=focusPid||GetForegroundWindow() != window || FocusWindow() != focus || Started(ProcessId) != started || Started(focusPid) != focusStarted || IsElevated(ProcessId)) return false;
             AutomationElement? current = null; if (runtimeId is not null) { current = AutomationElement.FocusedElement; if (current is null || !current.GetRuntimeId().SequenceEqual(runtimeId) || !Anchored(current, window)) return false; }
             return DestinationPolicy.CanUse(forCopy, Facts(focus, current));
         }
