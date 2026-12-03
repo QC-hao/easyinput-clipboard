@@ -7,7 +7,7 @@ namespace EasyInput.Clipboard.App;
 internal sealed partial class Controller : IDisposable
 {
     readonly Application app; readonly Overlay overlay; readonly LocalStore store; readonly HidTransport? hid; readonly ClipboardService? clipboard; readonly Forms.NotifyIcon tray; readonly DispatcherTimer timer; readonly CancellationTokenSource lifetime = new(); CancellationTokenSource operation = new();
-    bool busy, disposed; long uiEpoch = 0; uint demoSequence; readonly string? demoRoot;
+    bool busy, disposed, quitRequested; readonly AppPresentation presentation = new(); Task? activeSlot; long uiEpoch = 0; uint demoSequence; readonly string? demoRoot;
     public string WindowStatePath { get { StableFileStore.CheckParents(store.Root); var p = Path.Combine(store.Root, "window.json"); if (File.Exists(p) && (File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0) throw new IOException(); return p; } }
     public bool Demo { get; }
     public bool Closing { get; private set; }
@@ -18,24 +18,29 @@ internal sealed partial class Controller : IDisposable
     public Controller(Application app, bool demo)
     {
         this.app = app; Demo = demo; demoRoot = demo ? Path.Combine(Path.GetTempPath(), "EasyInputClipboard-demo-" + Guid.NewGuid()) : null; store = new LocalStore(demoRoot); Settings = store.LoadSettings(); Identities = store.LoadIdentities(); Session = new(Settings.BuildScenes()); overlay = new(this); new WindowInteropHelper(overlay).EnsureHandle();
-        if (!demo) { clipboard = new(overlay.Handle, app.Dispatcher); hid = new(); hid.ConnectionEvent += (e, epoch) => app.Dispatcher.BeginInvoke(() => { if (!hid.IsCurrent(epoch)) return; SyncConnection(epoch); Handle(e); }); hid.ConnectionOpened += epoch => app.Dispatcher.BeginInvoke(() => { if (hid.IsCurrent(epoch)) SyncConnection(epoch); }); hid.ConnectionLost += epoch => app.Dispatcher.BeginInvoke(() => { if (!hid.IsCurrent(epoch)) return; SyncConnection(epoch); SetStatus("设备断开 · 临时内容已清除；重新连接后长按 S7 开启。"); }); hid.DevicesChanged += () => app.Dispatcher.BeginInvoke(() => { if (hid.Devices.Count > 1 && hid.SelectedDeviceId is null) SetStatus("发现多台设备，请在“设备”中选择。"); }); _ = hid.StartAsync(lifetime.Token); }
+        if (!demo) { clipboard = new(overlay.Handle, app.Dispatcher); hid = new(); hid.ConnectionEvent += (e, epoch) => app.Dispatcher.BeginInvoke(() => { if (Closing || !hid.IsCurrent(epoch)) return; SyncConnection(epoch); Handle(e); }); hid.ConnectionOpened += epoch => app.Dispatcher.BeginInvoke(() => { if (!Closing && hid.IsCurrent(epoch)) SyncConnection(epoch); }); hid.ConnectionLost += epoch => app.Dispatcher.BeginInvoke(() => { if (Closing || !hid.IsCurrent(epoch)) return; SyncConnection(epoch); SetStatus("设备断开 · 临时内容已清除；重新连接后长按 S7 开启。"); }); hid.DevicesChanged += () => app.Dispatcher.BeginInvoke(() => { if (hid.Devices.Count > 1 && hid.SelectedDeviceId is null) SetStatus("发现多台设备，请在“设备”中选择。"); }); _ = hid.StartAsync(lifetime.Token); }
         tray = new() { Icon = System.Drawing.SystemIcons.Information, Text = demo ? "EasyInput 演示" : "EasyInput Clipboard", Visible = true }; var menu = new Forms.ContextMenuStrip(); void Add(string text, Action action) => menu.Items.Add(text, null, (_, _) => app.Dispatcher.BeginInvoke(action)); Add("显示八键板", Show); Add("固定场景", EditScenes); Add("内容工作台", EditWorkbench); Add("本次任务", EditTask); Add("配图", EditVisuals); Add("身份资料", EditIdentities); Add("设备与启动设置", ShowDevices); Add("退出程序", () => _ = Quit()); tray.ContextMenuStrip = menu; tray.DoubleClick += (_, _) => app.Dispatcher.BeginInvoke(Show);
         timer = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (_, _) => { var actions = Session.Tick(Environment.TickCount64); if (actions.Count > 0) { CancelOperation(); Render(); } }, app.Dispatcher); timer.Start();
-        SetStatus(demo ? "演示模式 · 不连接硬件、不发送粘贴、不读取正式资料。" : "就绪 · 连接 EasyInput，长按 S7 开启；设备模式之外不会接管按键。"); if (demo) DemoMode(); Show();
+        SetStatus(demo ? "演示模式 · 不连接硬件、不发送粘贴、不读取正式资料。" : "就绪 · 连接 EasyInput，长按 S7 开启；设备模式之外不会接管按键。"); if (demo) DemoMode(); else ApplyPresentation(PresentationEvent.Startup);
     }
-    void Render() => overlay.Render(); void SetStatus(string value) { Status = value; Render(); }
-    public void Show() { overlay.Show(); Render(); }
-    void Handle(FirmwareEvent e) { foreach (var action in Session.Accept(e, Environment.TickCount64)) { switch (action.Kind) { case "slot": _ = Slot(action.Slot); break; case "mode-on": CancelOperation(); Task.Clear(); Show(); SetStatus("临时剪贴板已开启 · 空槽复制，已存槽粘贴后需确认。"); break; case "mode-off": case "exit-confirmed": CancelOperation(); Task.Clear(); SetStatus("设备已确认退出 · 临时内容已清空。"); overlay.Hide(); break; case "scene-confirmed": CancelOperation(); SetStatus("当前场景：" + Session.Selector.Active.Name); break; default: Render(); break; } } }
+    void Render() { if (Closing) return; overlay.Render(); if (tray is not null) tray.Text = Session.Enabled ? "EasyInput · 剪贴板已开启" : "EasyInput · 待机，长按 S7 开启"; }
+    void SetStatus(string value) { Status = value; Render(); }
+    public bool BoardVisible => overlay.IsVisible;
+    public void Show() => ApplyPresentation(PresentationEvent.Reopen);
+    public void HideBoard() => ApplyPresentation(PresentationEvent.Hide);
+    void ApplyPresentation(PresentationEvent reason) { if (Closing || quitRequested) return; presentation.Apply(reason, Session.Enabled); if (presentation.Visible) { overlay.WindowState = WindowState.Normal; overlay.Show(); } else overlay.Hide(); Render(); }
+    void Handle(FirmwareEvent e) { foreach (var action in Session.Accept(e, Environment.TickCount64)) { switch (action.Kind) { case "slot": _ = Slot(action.Slot); break; case "mode-on": CancelOperation(); Task.Clear(); ApplyPresentation(PresentationEvent.ModeChanged); SetStatus("临时剪贴板已开启 · 空槽复制，已存槽粘贴后需确认。"); break; case "mode-off": case "exit-confirmed": CancelOperation(); Task.Clear(); SetStatus("设备已确认退出 · 临时内容已清空。"); ApplyPresentation(PresentationEvent.ModeChanged); break; case "scene-confirmed": CancelOperation(); SetStatus("当前场景：" + Session.Selector.Active.Name); break; default: Render(); break; } } }
     void CancelOperation() { operation.Cancel(); operation.Dispose(); operation = new(); Task.InvalidatePending(); }
     public void DemoMode() => Handle(new(1, Session.Enabled ? (byte)0 : (byte)1, ++demoSequence));
     public void DemoScene() { if (!Session.Enabled) DemoMode(); Handle(new(3, 1, ++demoSequence)); Handle(new(4, 1, ++demoSequence)); Handle(new(3, 1, ++demoSequence)); }
     InteractionTicket Ticket() => InteractionPolicy.Ticket(Session, Task, hid is null ? 0 : uiEpoch); bool IsCurrent(InteractionTicket ticket) => InteractionPolicy.IsCurrent(ticket, Session, Task, hid?.ConnectionEpoch ?? 0);
     void SyncConnection(long epoch) { if (uiEpoch == epoch) return; uiEpoch = epoch; CancelOperation(); Session.Disconnect(); Task.Clear(); Render(); }
     public void ClearSlot(int slot) { if (Session.Selector.Active.Kind != SceneKind.Transient) return; var ticket = Ticket(); var version = Session.Slots.Version(slot); if (Ui.Yes($"清空 S{slot} 的临时内容？") && IsCurrent(ticket) && Session.Slots.Version(slot) == version) { Session.Slots.Clear(slot); Render(); } }
-    public async Task Slot(int slot)
+    public Task Slot(int slot) { if (Closing || quitRequested) return System.Threading.Tasks.Task.CompletedTask; return activeSlot = PerformSlot(slot); }
+    private async Task PerformSlot(int slot)
     {
         if (busy || !Session.Enabled || Session.PendingExit || Session.Selector.Selecting) return; busy = true;
-        var ticket = Ticket(); var ct = operation.Token; var target = Demo ? null : PasteDestination.Capture(() => IsCurrent(ticket));
+        var ticket = Ticket(); var ct = operation.Token; var target = Demo ? null : PasteDestination.Capture(() => IsCurrent(ticket), Session.Selector.Active.Kind == SceneKind.Transient && !Session.Slots.Contains(slot));
         try
         {
             var scene = Session.Selector.Active;
@@ -43,7 +48,7 @@ internal sealed partial class Controller : IDisposable
             {
                 var data = Session.Slots.Get(slot);
                 if (Demo) { if (data is null) Session.Slots.Put(slot, ClipboardService.Text($"S{slot} 演示内容 · 不访问系统剪贴板")); else Preview(data.Preview); Render(); return; }
-                if (target is null) { SetStatus("未找到可验证的普通输入框；不会复制或粘贴，请先在目标输入框放置光标。"); return; }
+                if (target is null) { SetStatus(PasteDestination.LastFailure + " 槽位内容保持不变。"); return; }
                 if (data is null) { var captured = await clipboard!.CaptureSelectionAsync(target, ct); if (IsCurrent(ticket)) { Session.Slots.Put(slot, captured); SetStatus($"S{slot} 已保存 · 原剪贴板已恢复。"); } return; }
                 await Paste(data, target, ticket, slot, ct); return;
             }
@@ -101,8 +106,20 @@ internal sealed partial class Controller : IDisposable
         }
         catch { if (InteractionPolicy.IsExitCurrent(generation, Session)) { Session.CancelExit(); SetStatus("退出请求未确认；请长按 S7 退出，浮窗保留。"); } }
     }
-    public async Task Quit() { if (busy) { Show(); SetStatus("请先完成或关闭当前操作，再退出程序。"); return; } if (clipboard?.HasPendingRestore == true) { Show(); SetStatus("请先确认上一笔粘贴，或在“设备”中处理原剪贴板恢复，再退出。"); return; } if (Session.Enabled) { if (!Ui.Yes("设备仍在剪贴板模式。先请求退出，并在未响应时长按 S7。现在请求退出？")) return; await ExitMode(); if (Session.Enabled) return; } Closing = true; app.Shutdown(); }
-    public void Dispose() { if (disposed) return; disposed = true; Closing = true; timer.Stop(); lifetime.Cancel(); operation.Cancel(); tray.Visible = false; tray.Dispose(); if (hid is not null) hid.DisposeAsync().AsTask().GetAwaiter().GetResult(); Session.Disconnect(); Task.Clear(); overlay.Close(); lifetime.Dispose(); operation.Dispose(); if (demoRoot is not null) try { Directory.Delete(demoRoot, true); } catch { } }
+    public async Task Quit(bool confirmed = false)
+    {
+        if (Closing || quitRequested) return; quitRequested = true;
+        try
+        {
+            if (!confirmed && (Session.Enabled || busy || clipboard?.HasPendingRestore == true) && !Ui.Yes("退出程序会清空临时槽位和本次任务，已保存设置保留。\n未确认的粘贴会保留当前剪贴板，之前的内容将不再恢复。\n即使设备未确认退出，也关闭程序；如键盘仍在模式中，请长按 S7。\n\n确认退出？")) return;
+            CancelOperation(); clipboard?.KeepCurrent(); overlay.CancelReceipt();
+            if (activeSlot is { IsCompleted: false }) try { await activeSlot.WaitAsync(TimeSpan.FromMilliseconds(1000)); } catch (TimeoutException) { } catch (OperationCanceledException) { }
+            if (Session.Enabled) await ExitMode();
+            Closing = true; app.Shutdown();
+        }
+        finally { quitRequested = false; if (!Closing) ApplyPresentation(PresentationEvent.ModeChanged); }
+    }
+    public void Dispose() { if (disposed) return; disposed = true; Closing = true; timer.Stop(); lifetime.Cancel(); operation.Cancel(); tray.Visible = false; tray.Dispose(); if (hid is not null) { var cleanup = System.Threading.Tasks.Task.Run(async () => await hid.DisposeAsync()); try { cleanup.Wait(TimeSpan.FromSeconds(2)); } catch (AggregateException) { } } Session.Disconnect(); Task.Clear(); overlay.Close(); lifetime.Dispose(); operation.Dispose(); if (demoRoot is not null) try { Directory.Delete(demoRoot, true); } catch { } }
     void SaveSettings(StableSettings value) { value.Validate(); store.SaveSettings(value); Settings = value; Session.Selector.Replace(value.BuildScenes()); CancelOperation(); Render(); }
     bool CanEdit() { if (!busy) return true; SetStatus("请先完成或关闭当前操作窗口，再编辑设置。"); return false; }
 }

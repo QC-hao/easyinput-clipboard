@@ -15,7 +15,7 @@ if ((Test-Path $install) -or (Test-Path $dataRoot)) { throw 'Smoke test requires
 New-Item -ItemType Directory -Path $WorkDir -Force | Out-Null
 New-Item -ItemType Directory -Path $dataRoot | Out-Null
 Set-Content $sentinel 'public installer retention fixture' -Encoding utf8
-$checks=[ordered]@{install='NotRun';installedSelfTest='NotRun';sameVersionReinstall='NotRun';uninstall='NotRun';userDataRetained='NotRun';interactiveUi='NotRun';physicalHid='NotRun';runtimeAbsentMachine='NotRun'}
+$checks=[ordered]@{install='NotRun';installedSelfTest='NotRun';trayAndExitLifecycle='NotRun';sameVersionReinstall='NotRun';uninstall='NotRun';userDataRetained='NotRun';interactiveUi='NotRun';physicalHid='NotRun';runtimeAbsentMachine='NotRun'}
 function Run-Checked([string]$File,[string[]]$Arguments) {
   $p=Start-Process -FilePath $File -ArgumentList $Arguments -Wait -PassThru
   if ($p.ExitCode -ne 0) { throw "Process failed with exit code $($p.ExitCode): $([IO.Path]::GetFileName($File))" }
@@ -28,6 +28,8 @@ try {
   $checks.install='Pass'
   Run-Checked -File $exe -Arguments @('--self-test')
   $checks.installedSelfTest='Pass'
+  Run-Checked -File $exe -Arguments @('--self-test-ui')
+  $checks.trayAndExitLifecycle='Pass'
   Run-Checked -File $SetupPath -Arguments $arguments
   Run-Checked -File $exe -Arguments @('--self-test')
   if ((Get-Content $sentinel -Raw).Trim() -ne 'public installer retention fixture') { throw 'Reinstall changed user data.' }

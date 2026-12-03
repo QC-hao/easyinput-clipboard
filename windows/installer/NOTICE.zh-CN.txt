@@ -1,4 +1,4 @@
-EasyInput Clipboard Windows 完整版 0.4.0（未签名测试版）
+EasyInput Clipboard Windows 完整版 0.4.1（未签名测试版）
 
 目标系统：Windows 11，Intel / AMD 64位。自包含 .NET，无需另装运行时。
 程序安装到当前用户目录，不需要管理员权限，不安装或修改硬件驱动。

@@ -1,6 +1,6 @@
 namespace EasyInput.Clipboard.Core;
 
-public interface IProcessDestination : IPasteDestination { int ProcessId { get; } }
+public interface IProcessDestination : IPasteDestination { int ProcessId { get; } bool OwnsClipboard(int pid) => pid == ProcessId; }
 public interface IClipboardNative
 {
     uint Sequence { get; }
@@ -28,9 +28,9 @@ public sealed class ClipboardFlow(IClipboardNative native)
             // Cancellation prevents publishing a slot; it must not skip bounded cleanup after Ctrl+C.
             for (int i = 0; i < 40; i++) { await Task.Delay(20); copied = native.Sequence; if (copied != before) break; }
             if (copied == before) throw new InvalidOperationException("没有检测到目标复制的新内容。");
-            if (!target.IsStillValid() || native.OwnerProcessId != target.ProcessId) throw new InvalidOperationException("复制来源无法确认，请重试。");
+            if (!target.IsStillValid() || !target.OwnsClipboard(native.OwnerProcessId)) throw new InvalidOperationException("复制来源无法确认，请重试。");
             pending = (original, copied);
-            try { if (!complete) throw new InvalidOperationException("复制按键未完整派发，原剪贴板已尝试恢复，请重试。"); var captured = native.Read(); Validate(captured); if (native.Sequence != copied || native.OwnerProcessId != target.ProcessId) throw new InvalidOperationException("复制期间剪贴板再次变化，未保存。"); ct.ThrowIfCancellationRequested(); return captured.CloneData(); }
+            try { if (!complete) throw new InvalidOperationException("复制按键未完整派发，原剪贴板已尝试恢复，请重试。"); var captured = native.Read(); Validate(captured); if (native.Sequence != copied || !target.OwnsClipboard(native.OwnerProcessId)) throw new InvalidOperationException("复制期间剪贴板再次变化，未保存。"); ct.ThrowIfCancellationRequested(); return captured.CloneData(); }
             finally { Restore(); }
         }
         finally { gate.Release(); }

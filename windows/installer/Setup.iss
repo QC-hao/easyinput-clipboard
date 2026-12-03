@@ -7,7 +7,7 @@
 [Setup]
 AppId={{562CDE70-EDBC-4EAB-BE5D-11F94B938F61}
 AppName=EasyInput Clipboard
-AppVersion=0.4.0
+AppVersion=0.4.1
 AppPublisher=EasyInput
 DefaultDirName={localappdata}\Programs\EasyInputClipboard
 DefaultGroupName=EasyInput Clipboard
@@ -16,7 +16,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.22000
 OutputDir={#OutputDir}
-OutputBaseFilename=EasyInputClipboard-0.4.0-win-x64-Setup
+OutputBaseFilename=EasyInputClipboard-0.4.1-win-x64-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
