@@ -4,7 +4,7 @@
 
 ## 当前交付状态
 
-Windows 构建已实际生成 `EasyInputClipboard-0.4.1-win-x64-Setup.exe` 与自包含便携包。本版包括93项通用测试、7项基础 Windows 原生测试，以及发布程序自检和安装器检查；本批构建结果以随包证据文件为准。目标仍是 Windows 11 Intel/AMD；CI 证据不等于用户电脑的交互界面或实体键盘验收。详见 [ACCEPTANCE.md](ACCEPTANCE.md)。
+Windows 构建已实际生成 `EasyInputClipboard-0.4.1-win-x64-Setup.exe` 与自包含便携包。本版包括94项通用测试、7项基础 Windows 原生测试，以及发布程序自检和安装器检查；本批构建结果以随包证据文件为准。目标仍是 Windows 11 Intel/AMD；CI 证据不等于用户电脑的交互界面或实体键盘验收。详见 [ACCEPTANCE.md](ACCEPTANCE.md)。
 
 请使用同批 `build-evidence.json`、`installer-smoke-evidence.json` 和 `SHA256SUMS.txt` 检查对应构建的状态与校验值。安装、自检、同版本重装、卸载保留公开标记的自动检查通过时，生命周期证据为 Pass；它不等同跨版本升级、无运行时干净系统、真实输入焦点或硬件验收。
 

@@ -34,6 +34,7 @@ await Test("native edit fallback works without a UIA provider", () => { A(Destin
 await Test("password fields stay blocked through either provider", () => { A(!DestinationPolicy.CanUse(true, new(true, true, true, "Edit", true, false, false))); A(!DestinationPolicy.CanUse(false, new(false, false, false, "", true, false, true))); return Task.CompletedTask; });
 await Test("document controls do not require IsKeyboardFocusable", () => { A(DestinationPolicy.CanUse(false, new(true, false, true, "Document", false, false, false))); A(!DestinationPolicy.CanUse(false, new(true, false, true, "Button", false, false, false))); return Task.CompletedTask; });
 await Test("anchored helper process may own copied content", async () => { var n = new Fake { CopyOwner = 77 }; var t = new Target { AdditionalOwner = 77 }; var value = await new ClipboardFlow(n).Capture(t, default); A(value.Preview == "selected" && n.Data.Preview == "original"); });
+await Test("writable UIA value provider remains supported regardless of role label", () => { A(DestinationPolicy.CanUse(false, new(true, false, true, "Text", false, false, false, true))); return Task.CompletedTask; });
 Console.WriteLine($"{passed} passed, {failed} failed"); return failed == 0 ? 0 : 1;
 sealed class Target : IProcessDestination { public int ProcessId => 42; public bool Valid = true; public int AdditionalOwner; public bool OwnsClipboard(int pid) => pid == ProcessId || pid == AdditionalOwner; public bool IsStillValid() => Valid; }
 sealed class Fake : IClipboardNative

@@ -15,7 +15,7 @@ public sealed class PasteDestination : IProcessDestination
     static long Started(int pid) => Process.GetProcessById(pid).StartTime.ToUniversalTime().Ticks;
     static nint FocusWindow() { var info = new GuiInfo { Size = Marshal.SizeOf<GuiInfo>() }; return GetGUIThreadInfo(0, ref info) ? info.Focus : 0; }
     static string Class(nint hwnd) { var b = new StringBuilder(256); GetClassName(hwnd, b, b.Capacity); return b.ToString(); }
-    static DestinationFacts Facts(nint focus, AutomationElement? e) { var cls = Class(focus); bool edit = cls.Equals("Edit", StringComparison.OrdinalIgnoreCase) || cls.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase) || cls.Equals("Scintilla", StringComparison.OrdinalIgnoreCase); long style = GetWindowLongPtr(focus, -16).ToInt64(); return new(e is not null, e?.Current.IsPassword ?? false, e?.Current.IsEnabled ?? false, e?.Current.ControlType.ProgrammaticName.Replace("ControlType.", "") ?? "", edit, edit && (style & 0x800) != 0, edit && (style & 0x20) != 0); }
+    static DestinationFacts Facts(nint focus, AutomationElement? e) { var cls = Class(focus); bool edit = cls.Equals("Edit", StringComparison.OrdinalIgnoreCase) || cls.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase) || cls.Equals("Scintilla", StringComparison.OrdinalIgnoreCase); long style = GetWindowLongPtr(focus, -16).ToInt64(); bool writable = false; try { if (e is not null && e.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) && pattern is ValuePattern value) writable = !value.Current.IsReadOnly; } catch { } return new(e is not null, e?.Current.IsPassword ?? false, e?.Current.IsEnabled ?? false, e?.Current.ControlType.ProgrammaticName.Replace("ControlType.", "") ?? "", edit, edit && (style & 0x800) != 0, edit && (style & 0x20) != 0, writable); }
     static bool Anchored(AutomationElement element, nint root) { try { var cursor = element; for (int depth = 0; depth < 48 && cursor is not null; depth++, cursor = TreeWalker.RawViewWalker.GetParent(cursor)) { var handle = new nint(cursor.Current.NativeWindowHandle); if (handle != 0 && (handle == root || GetAncestor(handle, 2) == root)) return true; } } catch { } return false; }
     public static PasteDestination? Capture(Func<bool>? operationValid = null, bool forCopy = false)
     {
@@ -36,8 +36,8 @@ public sealed class PasteDestination : IProcessDestination
     {
         try
         {
-            GetWindowThreadProcessId(window,out var liveRootPid);GetWindowThreadProcessId(focus,out var liveFocusPid);
-            if (liveRootPid!=ProcessId||liveFocusPid!=focusPid||GetForegroundWindow() != window || FocusWindow() != focus || Started(ProcessId) != started || Started(focusPid) != focusStarted || IsElevated(ProcessId)) return false;
+            GetWindowThreadProcessId(window, out var liveRootPid); GetWindowThreadProcessId(focus, out var liveFocusPid);
+            if (liveRootPid != ProcessId || liveFocusPid != focusPid || GetForegroundWindow() != window || FocusWindow() != focus || Started(ProcessId) != started || Started(focusPid) != focusStarted || IsElevated(ProcessId)) return false;
             AutomationElement? current = null; if (runtimeId is not null) { current = AutomationElement.FocusedElement; if (current is null || !current.GetRuntimeId().SequenceEqual(runtimeId) || !Anchored(current, window)) return false; }
             return DestinationPolicy.CanUse(forCopy, Facts(focus, current));
         }
