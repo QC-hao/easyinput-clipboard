@@ -4,9 +4,11 @@
 
 ## 当前交付状态
 
-源码、跨平台行为测试、Windows 应用与原生测试工程的交叉编译、自包含 Windows 发布目录已准备。当前开发电脑是 Mac；Windows 原生测试、界面、安装器生成和实体 EasyInput 验收仍待执行。**编译成功不能证明 Windows 可用，也没有把打包脚本称作安装包。** 最新分层证据见 [ACCEPTANCE.md](ACCEPTANCE.md)。
+Windows 构建已实际生成 `EasyInputClipboard-0.4.0-win-x64-Setup.exe` 与自包含便携包。84 项通用测试、7 项 Windows 原生测试、发布程序自检和安装器编译已在 GitHub Windows Server 2025 运行器通过。目标仍是 Windows 11 Intel/AMD；CI 证据不等于用户电脑的交互界面或实体键盘验收。详见 [ACCEPTANCE.md](ACCEPTANCE.md)。
 
-当前提供的 `cross-compiled-unverified` ZIP 是真实 Windows 可执行文件与运行时，但尚未在 Windows 启动，不是 Setup 安装器。安装版文件名应为 `EasyInputClipboard-0.4.0-win-x64-Setup.exe`；只有 Windows 构建实际产出该文件后才可分享为安装包。
+请使用同批 `build-evidence.json`、`installer-smoke-evidence.json` 和 `SHA256SUMS.txt` 检查对应构建的状态与校验值。安装、自检、同版本重装、卸载保留公开标记的自动检查通过时，生命周期证据为 Pass；它不等同跨版本升级、无运行时干净系统、真实输入焦点或硬件验收。
+
+早期 `cross-compiled-unverified` ZIP 仅为 Mac 交叉编译备份，不是安装器。分享安装版时使用实际生成的 Setup.exe，无需分享源码或本机资料。
 
 ## 安装与启动
 

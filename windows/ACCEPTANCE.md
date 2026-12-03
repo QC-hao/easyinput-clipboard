@@ -1,6 +1,6 @@
 # Windows 完整版分层验收
 
-记录日期：2026-12-02。目标 Windows 11 x64（Intel/AMD）；本次执行主机 macOS arm64。以下“通过”只针对对应层。窗口、原生剪贴板、HID 与安装均不能由源码/编译结果替代。
+记录日期：2026-12-03。目标 Windows 11 x64（Intel/AMD）；执行环境包括 macOS arm64 与 GitHub Windows Server 2025（10.0.26100）运行器。以下“通过”只针对对应层。窗口、原生剪贴板、HID 与安装均不能由源码/编译结果替代。
 
 | 层级 | 当前状态 | 本地证据或待办 |
 |---|---|---|
@@ -10,8 +10,9 @@
 | 包审计 | Pass | 11/11； 白名单、私有资料/日志/源码/未知DLL拒绝、文化资源、路径及链接 |
 | Windows 应用/原生测试交叉编译 | Pass | net10.0-windows，0 warning / 0 error |
 | win-x64 自包含交叉发布 | Pass | PE32+ x86-64 GUI EXE + .NET/WindowsDesktop 运行时；发布目录审计通过 |
-| Windows 原生自动测试执行 | NotRun | DPAPI、WPF 解码、进程内目标拒绝等只能在 Windows 运行 |
-| 安装器编译与哈希 | NotRun | Setup.iss/Build.ps1 已准备，没有宣称已生成 Setup.exe |
+| Windows 原生自动测试执行 | Pass | 7/7；CurrentUser DPAPI、损坏密文、HID ABI声明、加密设置往返、WPF解码及导入、应用自身目标拒绝 |
+| 安装器编译与哈希 | Pass | 首轮 Windows 构建实际产出 Setup.exe、自包含ZIP及独立SHA256；以同批文件校验为准 |
+| CI安装生命周期 | 按同批证据 | -VerifyInstall实际安装、自检、同版本重装、卸载和保留公开标记；结果见installer-smoke-evidence.json，不替代Windows11真机验收 |
 | 干净电脑离线安装 | NotRun | 无 .NET 环境安装、启动、托盘与再次启动单实例 |
 | Windows UI/焦点/DPI | NotRun | 全部编辑入口、中文输入、125/150/200%、多屏拔插、减动画/高对比度 |
 | 系统剪贴板多格式 | NotRun | Unicode、RTF、HTML、PNG/DIB、HDROP；未知/混合格式拒绝不覆盖 |
@@ -20,7 +21,7 @@
 | 真实 USB EasyInput | NotRun | S7长按、八槽、旋钮、EIC兼容/超时、拔插/休眠重连、模式外原动作 |
 | 实际 Agent 与参考图 | NotRun | 输入落点、不自动回车、路径可达、图已实际读取、缺Skill如实提示 |
 | 升级/回退/卸载 | NotRun | 任务提示、进程不强杀、保留设置与图片、开机项移除、重装读回 |
-| 独立代码复核 | Findings addressed in source | 2 Critical/11 Important经一次修复与回归，未二次复审；Windows仍NotRun，详见[复核记录](REVIEW.md) |
+| 独立代码复核 | Findings addressed in source | 2 Critical/11 Important经一次修复与回归，未二次复审；7项基础Windows检查已执行，交互及HID仍NotRun，详见[复核记录](REVIEW.md) |
 
 ## Windows 真机填写
 
@@ -50,3 +51,5 @@
 未完成 Windows 测试与真实安装/硬件验收前，不能将此版本标为正式可用发行。
 
 已知次要问题：左侧副屏的位置恢复可能将可见浮窗拉回主屏，保留待正式UI验收前处理。
+
+首轮Windows构建证据：[Actions 46998205624](https://github.com/QC-hao/easyinput-clipboard/actions/runs/46998205624)。最新发行目录内的build-evidence.json与installer-smoke-evidence.json记录对应批次结果。
