@@ -1,10 +1,10 @@
-# EasyInput Clipboard Windows 完整版 0.4.0
+# EasyInput Clipboard Windows 完整版 0.4.1
 
 目标：Windows 11，Intel / AMD 64位（win-x64）。Windows 原生 WPF 应用，与 Mac 版并列维护。
 
 ## 当前交付状态
 
-Windows 构建已实际生成 `EasyInputClipboard-0.4.0-win-x64-Setup.exe` 与自包含便携包。84 项通用测试、7 项 Windows 原生测试、发布程序自检和安装器编译已在 GitHub Windows Server 2025 运行器通过。目标仍是 Windows 11 Intel/AMD；CI 证据不等于用户电脑的交互界面或实体键盘验收。详见 [ACCEPTANCE.md](ACCEPTANCE.md)。
+Windows 构建已实际生成 `EasyInputClipboard-0.4.1-win-x64-Setup.exe` 与自包含便携包。本版包括93项通用测试、7项基础 Windows 原生测试，以及发布程序自检和安装器检查；本批构建结果以随包证据文件为准。目标仍是 Windows 11 Intel/AMD；CI 证据不等于用户电脑的交互界面或实体键盘验收。详见 [ACCEPTANCE.md](ACCEPTANCE.md)。
 
 请使用同批 `build-evidence.json`、`installer-smoke-evidence.json` 和 `SHA256SUMS.txt` 检查对应构建的状态与校验值。安装、自检、同版本重装、卸载保留公开标记的自动检查通过时，生命周期证据为 Pass；它不等同跨版本升级、无运行时干净系统、真实输入焦点或硬件验收。
 
@@ -14,7 +14,7 @@ Windows 构建已实际生成 `EasyInputClipboard-0.4.0-win-x64-Setup.exe` 与�
 
 1. 收到 Windows 构建产出的 Setup.exe 后，核对同批 `SHA256SUMS.txt` 中对应文件的 SHA256。EXE 和 ZIP 分别有自己的哈希。
 2. 在 Windows 11 双击安装。安装到 `%LOCALAPPDATA%\Programs\EasyInputClipboard`，不需要管理员权限，不安装驱动。桌面快捷方式和开机启动默认不选。
-3. 从开始菜单启动，程序驻留系统托盘。连接 EasyInput，长按 S7 约3秒开启剪贴板模式。
+3. 从开始菜单启动后只在系统托盘待机，不立即弹出八键板。连接 EasyInput，长按 S7 约3秒开启模式后才显示窗口；退出模式后自动隐藏。重复启动不弹托盘对话框，模式内会恢复已有窗口。
 4. 首版未签名。若 Windows 安全提示阻止运行，先核对来源、文件与校验值；不修改或关闭 SmartScreen、Defender 等系统保护。
 
 便携包：完整解压到一个目录，再运行 `EasyInputClipboard.exe`，不要只取其中的 EXE。`EasyInputClipboard.exe --demo` 为演示模式，不连接 HID、不发送输入、不读取或写入正式资料；产生的测试设置在独立临时目录，退出后清理。
@@ -49,7 +49,7 @@ Windows 构建电脑安装 [Microsoft .NET 10 SDK](https://dotnet.microsoft.com/
 在仓库根目录用 PowerShell 7：
 
 ```powershell
-./windows/scripts/Build.ps1 -OutputDir "$env:USERPROFILE/Downloads/EasyInputClipboard-0.4.0-test"
+./windows/scripts/Build.ps1 -OutputDir "$env:USERPROFILE/Downloads/EasyInputClipboard-0.4.1-test"
 ```
 
 输出目录必须不存在。脚本逐项执行 Core/策略/存储/包审计/Windows 原生测试，发布 win-x64 自包含运行时，运行发布程序 `--self-test`，审计白名单，再编译 Inno Setup。任一失败都会留下 BUILD-FAILED.txt，不生成成功声明。`-PortableOnly` 显式跳过安装器。
@@ -71,3 +71,12 @@ dotnet run --project windows/tests/EasyInput.Clipboard.Windows.Tests -- --intera
 覆盖不同输入元素、独立进程密码框、实际 Ctrl+C/粘贴、慢速多格式读取、后台提前读取、新复制优先、Unicode/RTF/HTML 与 DIB/DIBV5 往返、目标进程退出。当前 Mac 只能编译此入口，尚未执行，不能视作系统用例通过。管理员目标、PID重用、DPI、多屏、真实USB与安装升级另做手工验收。
 
 CI 另外使用 `-VerifyInstall`，在临时目录静默安装、自检、同版本重装、卸载，并验证用户资料目录中的公开测试标记保留；证据写入 `installer-smoke-evidence.json`。这不是无运行时干净系统、跨版本升级、交互界面或真实硬件验收。本机开发默认不启用该选项，避免构建时意外安装软件。
+
+## 0.4.1 修复
+
+- 启动和模式外重复打开保持托盘待机；S7模式进入/退出驱动八键板显隐，重复启动通过当前用户私有本机通道通知已有实例，不弹对话框。
+- 退出程序不再被未收到硬件回执或未完成的指令窗口永久阻止；有临时任务/待确认内容时先明确确认，再有界收尾。
+- 复制选区不再要求控件必须可编辑或声明键盘可聚焦；粘贴仍核对窗口、进程身份、具体焦点、密码标记和权限。支持可核验的原生编辑控件后备路径和已锚定的跨进程提供程序，不读取控件文本。
+- Windows安装检查新增实际GUI生命周期自检：托盘启动、重复启动、模拟S7显隐、无设备回执退出。它不等于实体板子或你的目标应用已验收。
+
+若旧版因为此缺陷无法退出，安装新版前可在任务管理器中结束 `EasyInputClipboard.exe`；临时槽位/任务会清空，已保存设置保留。

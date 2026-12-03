@@ -1,0 +1,12 @@
+using System.IO.Pipes;
+using System.Text;
+namespace EasyInput.Clipboard.Core;
+
+public sealed class InstanceActivation(string name, Action activate) : IAsyncDisposable
+{
+    CancellationTokenSource? stop; Task? listener; NamedPipeServerStream? active;
+    public void Start(CancellationToken token) { if (listener is not null) return; stop = CancellationTokenSource.CreateLinkedTokenSource(token); listener = Task.Run(() => Listen(stop.Token)); }
+    async Task Listen(CancellationToken token) { while (!token.IsCancellationRequested) { try { using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly); active = pipe; await pipe.WaitForConnectionAsync(token).ConfigureAwait(false); using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true); using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true }; var line = await reader.ReadLineAsync(token).AsTask().WaitAsync(TimeSpan.FromSeconds(1), token).ConfigureAwait(false); if (line == "activate") { activate(); await writer.WriteLineAsync("ok").ConfigureAwait(false); } } catch (OperationCanceledException) { break; } catch (IOException) { } catch (TimeoutException) { } catch (ObjectDisposedException) { if (token.IsCancellationRequested) break; } catch (InvalidOperationException) { } finally { active = null; } } }
+    public static async Task<bool> NotifyAsync(string name, CancellationToken token, int timeoutMs = 1000) { try { using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly); await pipe.ConnectAsync(timeoutMs, token).ConfigureAwait(false); using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true); using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true }; await writer.WriteLineAsync("activate").ConfigureAwait(false); return await reader.ReadLineAsync(token).AsTask().WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), token).ConfigureAwait(false) == "ok"; } catch (Exception ex) when (ex is TimeoutException or IOException or OperationCanceledException or UnauthorizedAccessException) { return false; } }
+    public async ValueTask DisposeAsync() { if (stop is null) return; stop.Cancel(); active?.Dispose(); if (listener is not null) try { await listener.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch (OperationCanceledException) { } catch (TimeoutException) { } stop.Dispose(); }
+}
